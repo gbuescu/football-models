@@ -12,6 +12,7 @@ Fixtures come from the API (every scheduled match in the next DAYS_AHEAD days, o
 
 import math
 import os
+import re
 import sys
 import time
 import unicodedata
@@ -22,21 +23,41 @@ from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 
 
+def _clean_key(var, value):
+    """Trim a key; "" if it is blank or still the placeholder. A malformed key stops the
+    script, and is never repeated: urllib's own error would quote it in full."""
+    value = (value or "").strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+        value = value[1:-1].strip()
+    if not value or re.match(r"(?i)your[_-]", value):
+        return ""
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", value):
+        raise SystemExit(
+            var + " is set, but it is not a valid key (value not shown).\n"
+            "  Check for spaces, line breaks, stray quotes or anything after the key."
+        )
+    return value
+
+
 def _load_api_key(var="FOOTBALL_DATA_KEY", required=True):
     """Read a key from the environment, falling back to a local .env file.
     Parsed by hand rather than with python-dotenv to keep the script
     dependency-free. Never hardcode a key here: see .env.example."""
-    val = os.environ.get(var)
+    val = _clean_key(var, os.environ.get(var))
     if val:
         return val
     here = os.path.dirname(os.path.abspath(__file__))
     for path in (os.path.join(here, ".env"), os.path.join(here, os.pardir, ".env")):
         try:
-            with open(path, encoding="utf-8") as fh:
+            with open(path, encoding="utf-8-sig") as fh:
                 for line in fh:
                     line = line.strip()
                     if line.startswith(var + "="):
-                        return line.split("=", 1)[1].strip().strip("\"'")
+                        val = _clean_key(var, line.split("=", 1)[1])
+                        if val or not required:
+                            return val
+        except UnicodeDecodeError:
+            raise SystemExit(".env could not be read: save it as plain UTF-8 text.") from None
         except OSError:
             continue
     if not required:
@@ -59,13 +80,35 @@ def current_season(today=None):
 API_KEY  = _load_api_key()
 BASE_URL = "https://api.football-data.org/v4"
 
+TIMEOUT = 30   # seconds to wait for the API before giving up
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Follow no redirect: urllib would send the API key on to whatever host it names."""
+    def http_error_302(self, req, fp, code, msg, headers):
+        return None
+    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
+
+
+def _open(req, _opener=urllib.request.build_opener(_NoRedirect)):
+    """urlopen for requests that carry an API key."""
+    try:
+        return _opener.open(req, timeout=TIMEOUT)
+    except urllib.error.HTTPError as e:
+        if not 300 <= e.code < 400:
+            raise
+        e.close()
+        raise RuntimeError(f"the API answered with a redirect (HTTP {e.code}); it was not followed, "
+                           "so the key went nowhere else") from None
+
+
 def api_get(endpoint, params=None):
     url = f"{BASE_URL}{endpoint}"
     if params:
         url += "?" + "&".join(f"{k}={v}" for k, v in params.items())
     req = urllib.request.Request(url, headers={"X-Auth-Token": API_KEY})
     try:
-        with urllib.request.urlopen(req) as resp:
+        with _open(req) as resp:
             return json.loads(resp.read())
     except urllib.error.HTTPError as e:
         if e.code != 429:
@@ -75,7 +118,7 @@ def api_get(endpoint, params=None):
         wait = int(e.headers.get("X-RequestCounter-Reset") or 60) + 1
         print(f"  [rate limit] waiting {wait}s...")
         time.sleep(wait)
-        with urllib.request.urlopen(req) as resp:
+        with _open(req) as resp:
             return json.loads(resp.read())
 
 DAYS_AHEAD = 7   # fixture window in days; override with --days N
@@ -355,7 +398,7 @@ def fetch_corner_matches(league_id=None, season=None, limit=380):
     hdr  = {"x-apisports-key": CORNER_API_KEY}
     def _get(path):
         req = urllib.request.Request(base + path, headers=hdr)
-        with urllib.request.urlopen(req) as r:
+        with _open(req) as r:
             return json.loads(r.read())
     out = []
     fx = _get(f"/fixtures?league={league_id}&season={season}&status=FT")

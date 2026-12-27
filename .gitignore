@@ -3,11 +3,18 @@
 .env.*
 !.env.example
 *.key
+*.pem
+*.p12
+*.pfx
 
 # generated output, rebuilt on every run
 outputs/
 *.csv
 *.log
+
+# downloads and saved API answers (other JSON, such as settings and test fixtures, is tracked)
+/data/cache/
+/data/clubs/
 
 # archives
 *.zip
@@ -18,6 +25,9 @@ venv/
 __pycache__/
 *.py[cod]
 *.egg-info/
+.ipynb_checkpoints/
+.pytest_cache/
+.coverage
 
 # editors and os
 .idea/
