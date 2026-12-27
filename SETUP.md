@@ -353,17 +353,36 @@ usual causes are a ZIP download, a shallow or partial clone, and Git not being
 installed. For a shallow clone, run `git fetch --unshallow` and scan again. The scan
 never downloads missing history itself.
 
+The history it scans is the one behind the checked-out commit, not every branch or tag
+in the repository. To scan another branch, check it out and run the scan again.
+
 A finding gives the place and the kind of problem. It never shows the value, and it
-does not show the name of a private file. `git log --stat` with the commit it gives
-shows you which file it was. If a real key is found, replace it at the provider first.
-Removing it from the files is not enough.
+does not show the name of a private file. For a current file, the place is the file name
+and line number. For the history it is an ID, and what that ID stands for depends on the
+finding:
+
+| The finding says | The ID is | To look it up |
+|---|---|---|
+| `history: commit <id>` | A commit, with the problem in its message | `git show --no-patch <id>` |
+| `history: <file>, in commit <id>` | A commit that contains a private file, normally the one that added it | `git show --stat <id>` |
+| `history: blob <object-id>` | One saved version of a file, **not a commit** | `git log --find-object=<object-id>` |
+| `history: tag <id>` | A tag, with the problem in its message | `git cat-file tag <id>` |
+
+For a blob, `git log --find-object=<object-id>` lists the commits that introduced or
+removed that version of the file. Add `--stat` to see the file name, and `-m` if a merge
+may have added it. The shortened ID from the finding is enough. The commands for a commit
+message or a tag show the whole message, including the secret, so do not share their
+output.
+
+If a real key is found, replace it at the provider first. Removing it from the files is
+not enough.
 
 What it cannot do:
 
 - It knows common key formats, and values given to names such as `key` or `password`.
   It can miss others, so even a `FULL PASS` is not proof that there is no secret.
-- It does not look at other branches, at files Git ignores (such as your own `.env`), or
-  inside archives and other compressed files.
+- It does not look at branches or tags outside the checked-out commit's history, at files
+  Git ignores (such as your own `.env`), or inside archives and other compressed files.
 - It reads UTF-8, UTF-16 and UTF-32 text. It does not decode anything else, such as
   Base64.
 - On GitHub it runs after a push, when a key in a public repository is already exposed.
