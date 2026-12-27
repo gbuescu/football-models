@@ -378,8 +378,8 @@ def print_prediction(home, away, lh, la, league=None, kickoff=None, rho=RHO,
     print()
 
 # Corners. The same machinery as goals, but it only means anything if it is
-# fit on actual corner counts. football-data.org returns scores only, so paste
-# counts into CORNER_DATA (at least 10 matches) to use real ones. Without them
+# fit on actual corner counts. This script takes only scores from football-data.org,
+# so paste counts into CORNER_DATA (at least 10 matches) to use real ones. Without them
 # the model falls back to a goal-rating proxy: sides that out-score and
 # out-concede tend to out-corner as well, damped. That is directionally useful,
 # not a replacement for real corner data.

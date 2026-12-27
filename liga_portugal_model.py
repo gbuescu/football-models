@@ -649,11 +649,11 @@ def print_ratings(att, dff, avg_h, avg_a, rho):
 
 
 def fetch_corner_matches(competition, season, limit=FETCH_LIMIT):
-    """Corners from football-data.org. Returns [] on the free tier, which is
-    scores only, and real counts if the paid statistics add-on is on the
-    account. The field path could not be tested without the add-on, so if this
-    comes back empty on a paid plan, print a single match detail with
-    api_get(f'/matches/{id}') and adjust the keys below."""
+    """Meant to read corner counts from football-data.org, but not known to work.
+    It looks for statistics.homeTeam.corners, while the provider documents
+    homeTeam.statistics.corner_kicks (and the same under awayTeam), so expect []
+    and the goal-rating proxy. It was never tested on a real answer that contains
+    statistics. For real counts, paste them into CORNER_DATA."""
     try:
         data = api_get(f"/competitions/{competition}/matches",
                        {"status": "FINISHED", "season": season, "limit": limit})
@@ -680,7 +680,8 @@ def fetch_corner_matches(competition, season, limit=FETCH_LIMIT):
 def corner_ratings(competition, season, att, dff):
     """-> (catt, cconc, avg_hc, avg_ac, phi, source, home_mult). Fitted corner averages
     already carry the home edge (home_mult 1.0); the proxy's neutral CORNER_BASE gets
-    HOME_CORNER_ADV once."""
+    HOME_CORNER_ADV once. Real counts come from CORNER_DATA (at least 10 matches);
+    fetch_corner_matches is not known to return any."""
     cm = list(CORNER_DATA) or fetch_corner_matches(competition, season)
     if len(cm) >= 10:
         catt, cconc, avg_hc, avg_ac = fit_team_ratings(
@@ -694,7 +695,7 @@ def corner_ratings(competition, season, att, dff):
     catt  = {t: att[t] ** CORNER_PROXY_BETA for t in att}
     cconc = {t: dff[t] ** CORNER_PROXY_BETA for t in dff}
     return (catt, cconc, CORNER_BASE, CORNER_BASE, CORNER_DISPERSION,
-            "GOAL-RATING PROXY -- no corner data on this plan", HOME_CORNER_ADV)
+            "GOAL-RATING PROXY -- no usable corner statistics found; using estimated corner values", HOME_CORNER_ADV)
 
 
 def main():

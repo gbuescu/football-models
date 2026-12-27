@@ -521,15 +521,15 @@ def print_prediction(home, away, lh, la, league=None, kickoff=None, note=None, r
     print()
 
 
-# Corners, from football-data.org or from counts you paste into CORNER_DATA below
-# (used when a competition has at least 10 matches). This script has no
-# API-Football code. regular_prediction_model.py has some, but its normal run
-# never sends a request there; it takes pasted counts through its own CORNER_DATA.
-# football-data.org serves corners only on the paid statistics add-on, so on
-# the free tier fetch_corner_matches() returns [] and the model falls back to a
+# Corners. Real counts come only from what you paste into CORNER_DATA below (used
+# when a competition has at least 10 matches). Otherwise the model falls back to a
 # goal-rating proxy: sides that out-score and out-concede are projected to win
-# more corners, damped. It picks up real counts on its own if the add-on is
-# ever enabled on the account.
+# more corners, damped.
+# fetch_corner_matches() looks for corners in football-data.org's match data, but
+# not where the provider documents them, so it is not known to return any.
+# This script has no API-Football code. regular_prediction_model.py has some, but
+# its normal run never sends a request there; it takes pasted counts through its
+# own CORNER_DATA.
 # Corner settings: rough values whose exact origin is not documented.
 CORNER_BASE       = 5.0    # corners per team, so roughly 10 in an even game
 CORNER_PROXY_BETA = 0.6    # damping when deriving corner ratings from goals
@@ -539,10 +539,11 @@ HOME_CORNER_ADV   = 1.10   # home sides win slightly more corners
 CORNER_DATA = {}
 
 def fetch_corner_matches(competition, season=None, limit=380):
-    """-> [(home, away, home_corners, away_corners), ...], empty on the free
-    tier. The statistics field path varies by plan and could not be tested
-    without the paid add-on, so if this comes back empty on a paid plan, print
-    a single match detail with api_get(f'/matches/{id}') and fix the keys.
+    """-> [(home, away, home_corners, away_corners), ...], but not known to work.
+    It looks for statistics.homeTeam.corners, while the provider documents
+    homeTeam.statistics.corner_kicks (and the same under awayTeam), so expect []
+    and the goal-rating proxy. It was never tested on a real answer that contains
+    statistics. For real counts, paste them into CORNER_DATA.
     Reuses the season's match list if fetch_season already has it."""
     matches = _RAW_MATCHES.get((competition, season))
     if matches is None:
@@ -569,13 +570,13 @@ def fetch_corner_matches(competition, season=None, limit=380):
     if out:
         print(f"  [{competition}] Fetched corners for {len(out)} matches.")
     else:
-        print(f"  [{competition}] No corner stats on this plan -> goal-rating proxy.")
+        print(f"  [{competition}] No usable corner statistics found; using estimated corner values.")
     return out
 
 
 def corner_ratings(competition, att, dff, season=None):
-    """Return (catt, cconc, avg_hc, avg_ac, source, home_mult). Fits on real corner
-    data if available (paid add-on / CORNER_DATA), else proxies from goal ratings.
+    """Return (catt, cconc, avg_hc, avg_ac, source, home_mult). Fits on the real counts
+    in CORNER_DATA if there are at least 10 matches, else proxies from goal ratings.
     Fitted averages already carry the home edge (home_mult 1.0); the proxy's neutral
     CORNER_BASE gets HOME_CORNER_ADV once."""
     cmatches = CORNER_DATA.get(competition) or fetch_corner_matches(competition, season)

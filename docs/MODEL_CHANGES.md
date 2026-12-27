@@ -237,7 +237,11 @@ data such as UEFA coefficients. Treat early league-phase CL prices on those side
 `regular_prediction_model.py` uses a generic newcomer prior. It isn't measured for your league, and
 in a second division it underrates relegated clubs.
 
-Corners are a goal-rating proxy unless you have paid corner data.
+Corners are a goal-rating proxy unless you paste at least 10 matches of real counts into
+`CORNER_DATA`. No automatic corner feed is known to work: three scripts look for corners in
+football-data.org's match data, but not where the provider documents them
+(`homeTeam.statistics.corner_kicks` and `awayTeam.statistics.corner_kicks`), and
+`regular_prediction_model.py` doesn't look there at all.
 
 Hand-typed fixtures still rely on the `PROMOTED` name lists in the league scripts. Update them each
 summer if you type fixtures in rather than fetching them.

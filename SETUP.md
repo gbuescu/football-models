@@ -50,8 +50,8 @@ provider and can change. Check its current
 [plans](https://www.football-data.org/pricing) before relying on a particular
 competition, season or feature.
 
-Corners sit behind a paid statistics add-on. Without it the corner output is a
-proxy derived from goal ratings, which the scripts label in their output.
+You do not need any paid statistics add-on either. The scripts are not known to work
+with one: see [Corner data](#corner-data).
 
 ## Configuring the key
 
@@ -147,7 +147,12 @@ other three scripts ignore it.
 
 ### Keeping keys private
 
+- Keep `.env` on your own computer, and keep it listed in `.gitignore`.
 - Never commit a key, or write one into a script, example file or document.
+  `.env.example` holds placeholders only.
+- Do not treat a private repository as a safe place for keys. Private or public is a
+  choice about who can see the code. A key committed to either is in its history, and
+  in every copy of it.
 - Never put a key in a command, a screenshot, an issue or a support ticket.
 - football-data.org's terms say keys must be kept confidential and may not be stored
   in the code repositories of open source projects.
@@ -195,14 +200,20 @@ Needed by all four scripts. Its [terms](https://www.football-data.org/about) inc
 Optional, separate from football-data.org and not used in a normal run. Its
 [terms](https://www.api-football.com/terms) include:
 
-- **Individual accounts.** Every developer uses their own account. Accounts must not
-  be shared with other developers.
+- **Individual accounts.** API-Football accounts are individual and must not be shared
+  with other developers. Creating multiple accounts to increase the free-plan request
+  limit is also prohibited. These are API-Football's account rules, separate from
+  football-data.org's rule above that each key applies to a single application.
 - **No direct resale.** Selling the API's data directly is prohibited without
   permission.
 - **Publication.** Access to the API is not a licence to publish its data. You need
   the appropriate permission from the relevant rights holders.
 - **Rights in particular competitions.** Leagues, federations or event organisers may
   have rights of their own, so check for each competition you use.
+- **Uses that may need extra licences.** Betting platforms, television broadcasting,
+  fantasy sports and mass-media distribution may need additional licences from rights
+  holders. This does not automatically mean that someone using the API privately for
+  their own betting needs one. If you are unsure, ask the provider.
 
 ## Smoke test
 
@@ -250,8 +261,8 @@ measured weak-side prior that fades as they play. Before a promoted club's
 first top-flight match, its predictions are marked `PRIOR-BASED`: the model is
 using the prior alone. Treat them as assumption rather than measurement.
 
-Corner output is marked as a goal-rating proxy unless you have the paid
-statistics add-on. That label is accurate and should stay.
+Corner output is marked as a goal-rating proxy unless you have pasted in real
+counts: see [Corner data](#corner-data). That label is accurate and should stay.
 
 The name resolution section lists any fixture spelling that had to be mapped to
 a different spelling in the API data. Promoted clubs will show as having no
@@ -265,6 +276,29 @@ whatever they have, or with neutral ratings. That output is not meaningful, so d
 not read predictions from a run that reported an API error. The usual cause is the rate limit of 10
 requests a minute. The scripts wait for the limit to reset and retry once, so
 an error here usually means the API is down or the key is wrong.
+
+## Corner data
+
+There are four possible sources, and only the first two work today.
+
+- **Goal-rating proxy (the default).** football-data.org's free tier gives scores, not
+  corners. The scripts estimate corners from their goal ratings and label the result.
+- **Your own counts in `CORNER_DATA`.** All four scripts support this. Paste at least
+  10 matches into `CORNER_DATA` near the corner settings in the script, and they
+  replace the proxy. With fewer than 10 the proxy is used. Spell team names as
+  football-data.org does, and follow the example in the script: a list of matches with
+  dates, or in `cl_corners_model.py` a list without dates for each competition code.
+- **Match statistics from football-data.org.** Not supported at present, so do not pay
+  for statistics to use with these scripts. `pl_model.py`, `liga_portugal_model.py` and
+  `cl_corners_model.py` look for `statistics.homeTeam.corners`. The provider's
+  [documentation](https://docs.football-data.org/general/v4/match.html) shows
+  `homeTeam.statistics.corner_kicks` and `awayTeam.statistics.corner_kicks` instead, so
+  expect the proxy on any plan. The code was never tested on a real answer that
+  contains statistics, and this project has not confirmed which plans return them.
+  `regular_prediction_model.py` does not look for them.
+- **API-Football.** Only `regular_prediction_model.py` has code for it, and that code is
+  not connected to a normal run: see
+  [API-Football is not needed](#api-football-is-not-needed).
 
 ## Backtest (optional)
 
@@ -311,7 +345,8 @@ It needs an internet connection but no API key, and it changes no file.
 
 ## First commit
 
-Only once the key rotation is done and the two checks above come back empty:
+Once the two checks under [Before the first commit](#before-the-first-commit) come
+back empty:
 
 ```bash
 git init
@@ -334,11 +369,15 @@ git commit -m "Football prediction models"
 
 ## Creating the remote
 
-Private is the safer default, given the key history:
+A repository can be private or public. That decides who can see the code. It does not
+make the repository a safe place for keys, so the rules under
+[Keeping keys private](#keeping-keys-private) apply either way. For a private one:
 
 ```bash
 gh repo create football-models --private --source=. --push
 ```
+
+For a public one, use `--public` instead of `--private`.
 
 Or set the remote by hand:
 
@@ -364,5 +403,7 @@ git ls-files
 
 Read the list. It should be the four scripts, `club_backtest.py`, `tools/`,
 `tests/`, the markdown files (including `docs/`), `LICENSE`, `.env.example` and
-`.gitignore`. If a `.env` or a CSV export is in there, the
-key needs rotating again and the history needs rewriting.
+`.gitignore`. If a `.env` is in there, treat the key as exposed, even in a private
+repository: ask the provider to replace it, then remove the file from the history. A
+CSV export does not hold your key, but it is fetched match data, so remove it from the
+history too.

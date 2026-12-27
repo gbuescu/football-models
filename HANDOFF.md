@@ -34,31 +34,43 @@ Checked against football-data.org's own documentation and pricing rather than
 assumed. These are the main source of confusion about why something does not
 work.
 
-The free tier is scores only. Per finished match you get the full-time score,
-the half-time score, the date and the matchday. Nothing else.
+The scripts are written for the free tier. Per finished match the models use the
+full-time score, the half-time score, the date and the matchday.
 
-No corners, shots, possession, cards or player data. Corners need the paid
-statistics add-on, which at the time of checking meant the Standard tier plus
-the add-on on top.
+They use no corners (unless pasted in), shots, possession, cards or player data. The
+provider also documents match statistics, including corners, but this project has not
+confirmed which plans return them, and the scripts are not known to read them (see
+below).
 
-Player props cannot be modelled at all, because there is no per-player data
-anywhere in the feed. Any goalscorer or shots-on-target number would be
-fabricated.
+Player props are not modelled. The provider's
+[match documentation](https://docs.football-data.org/general/v4/match.html) shows
+line-ups, benches, goal scorers, assists and bookings with the players named, where
+the competition and the account's access allow. No script reads any of it, so any
+goalscorer or shots-on-target number from them would be fabricated.
 
 Rate limit is 10 requests a minute on the free tier. Competition codes in use:
 `PL`, `ELC`, `PD`, `BL1`, `SA`, `FL1`, `CL`, `EL` (often 403 on free), `EC`,
 `PPL`, `WC`.
 
-The consequence is that the corner models run on a goal-rating proxy, with
-corner form derived from fitted goal ratings via `attack ** 0.6`, never from
-actual corner counts. Every script labels this in its output. Do not widen that
-claim or remove the label.
+The consequence is that the corner models normally run on a goal-rating proxy, with
+corner form derived from fitted goal ratings via `attack ** 0.6`. Every script labels
+this in its output. Do not widen that claim or remove the label.
 
-`fetch_corner_matches()` is already wired to read real corners and activates on
-its own if the paid add-on is ever added. Its field path
-(`statistics.homeTeam.corners`) is unverified, because it is a paid feature that
-could not be tested. If it returns empty on a paid plan, dump
-`api_get(f"/matches/{id}")` and fix the keys.
+**Real corner counts only come from `CORNER_DATA` today.** All four scripts use counts
+pasted in there, given at least 10 matches (per competition in `cl_corners_model.py`).
+Do not claim any automatic corner feed:
+
+- `pl_model.py`, `liga_portugal_model.py` and `cl_corners_model.py` each have a
+  `fetch_corner_matches()` that runs when `CORNER_DATA` is empty and looks for corners
+  in football-data.org's match data. It reads `statistics.homeTeam.corners`, but the
+  provider's [documentation](https://docs.football-data.org/general/v4/match.html) shows
+  `homeTeam.statistics.corner_kicks` and `awayTeam.statistics.corner_kicks`. As written
+  it should find nothing on any plan. It was never tested on a real answer that contains
+  statistics. Do not call this supported until it has been. To fix it, start from a real
+  answer from `api_get(f"/matches/{id}")` on an account that returns them.
+- `regular_prediction_model.py` never looks for corners in football-data.org's data.
+  Its `fetch_corner_matches()` is for API-Football and is not connected to a normal
+  run (see the next section).
 
 ## Keys, attribution and licence
 
@@ -68,8 +80,10 @@ Never pass a key on with the project. `SETUP.md` has the instructions. The key l
 (`_clean_key`, `_load_api_key`, `_open`, `api_get`) is repeated in all four
 scripts on purpose, because each one stands alone, and the tests fail if the
 copies differ. The loader checks the environment, then `.env` next to the script,
-then `.env` one folder up. `.env` is gitignored. No key belongs in source code or in
-a repository.
+then `.env` one folder up. `.env` stays on the local machine and is gitignored, and
+`.env.example` holds placeholders only. No key belongs in source code or in a
+repository, private or public: a private repository is a choice about who sees the
+code, not a place to keep credentials.
 
 **One key, one application.** football-data.org's terms apply each key to a single
 application. The four scripts run independently, and the provider has not said
@@ -80,10 +94,15 @@ covers all four. Anyone for whom it matters should ask the provider.
 API-Football, a separate provider. Only `regular_prediction_model.py` reads it. Its
 `main()` calls `fetch_corner_matches()` without a league or season, so that function
 returns nothing and the corner proxy is used. Before connecting it, read
-[API-Football's terms](https://www.api-football.com/terms): accounts are individual
-and not shared between developers, direct resale of the data is prohibited without
-permission, and publishing it needs permission from the relevant rights holders,
-which can differ by competition.
+[API-Football's terms](https://www.api-football.com/terms). API-Football accounts are
+individual and must not be shared with other developers. Creating multiple accounts to
+increase the free-plan request limit is also prohibited. These account rules are
+API-Football's own, separate from football-data.org's one application per key. Direct
+resale of the data is prohibited without permission, and publishing it needs permission
+from the relevant rights holders, which can differ by competition. Uses such as betting
+platforms, television broadcasting, fantasy sports and mass-media distribution may need
+additional licences from rights holders. That does not automatically mean that someone
+using the API privately for their own betting needs one.
 
 **The attribution line has to stay.** football-data.org's terms ask for this
 wording in a visible place:

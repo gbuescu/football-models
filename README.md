@@ -132,18 +132,25 @@ those predictions rather than hiding them.
 
 Worth being straight about what the data does and does not contain.
 
-The free football-data.org tier gives scores and half-time scores, plus the
-date and matchday. That is all. No shots, no possession, no cards, and no
-per-player data. The rate limit is 10 requests a minute.
+The scripts are written for the free football-data.org tier. The models use its
+scores and half-time scores, plus the date and matchday, and nothing about shots,
+possession, cards or individual players. The rate limit is 10 requests a minute.
 
-Corners are not in the free feed. Unless you have richer data, corner output is
-a proxy worked out from goal ratings, on the reasoning that a side that
-outscores its opponent usually wins more corners too. The scripts label this in
-their output, and switch to real counts on their own if better data becomes
-available. It is directionally useful and no more than that.
+Corners are not in the free feed, so corner output is normally a proxy worked out
+from goal ratings, on the reasoning that a side that outscores its opponent usually
+wins more corners too. The scripts label this in their output. It is directionally
+useful and no more than that.
 
-Player props are not supported and cannot be. There is no per-player data in
-the feed, so any goalscorer or shots-on-target number would be invented.
+To use real corner counts, paste at least 10 matches into `CORNER_DATA` in the script
+you run. That is the only way that works at present. No script is known to fetch real
+corner counts by itself, whatever football-data.org plan you have. `SETUP.md` explains
+why under "Corner data".
+
+Player props are not supported. The scripts do not read any player-level data, so any
+goalscorer or shots-on-target number from them would be invented. The provider's
+[match documentation](https://docs.football-data.org/general/v4/match.html) does show
+line-ups, benches, goal scorers, assists and bookings with the players named. Whether
+you receive them depends on the competition and on what your account can access.
 
 The models cannot see injuries, suspensions, team news, line-ups, rotation,
 weather, motivation or tactical changes. A side resting players before a cup
@@ -172,8 +179,8 @@ cp .env.example .env
 Open `.env` in a text editor, replace the placeholder after `FOOTBALL_DATA_KEY=`
 with your key, and save. Keep that file on your own computer: it is gitignored,
 and a key should never be committed, shared, shown in a screenshot or typed into
-a command. A `FOOTBALL_DATA_KEY` environment variable also works, and is used
-before the file.
+a command. Making a repository private does not make it a safe place for a key. A
+`FOOTBALL_DATA_KEY` environment variable also works, and is used before the file.
 
 That is the only key you need. `regular_prediction_model.py` also contains code for
 API-Football, a separate provider, but that code is not connected to a normal run. You
@@ -282,12 +289,18 @@ four scripts:
 **API-Football** ([terms](https://www.api-football.com/terms)), optional, separate from
 football-data.org and not used in a normal run:
 
-- Every developer uses their own individual account. Accounts must not be shared with
-  other developers.
+- API-Football accounts are individual and must not be shared with other developers.
+  Creating multiple accounts to increase the free-plan request limit is also
+  prohibited. These are API-Football's account rules, separate from football-data.org's
+  rule above that each key applies to a single application.
 - Selling the API's data directly is prohibited without permission.
 - Access to the API is not a licence to publish its data. Publishing needs permission
   from the relevant rights holders, and leagues, federations or event organisers may
   have rights of their own.
+- Uses such as betting platforms, television broadcasting, fantasy sports and
+  mass-media distribution may need additional licences from rights holders. This does
+  not automatically mean that someone using the API privately for their own betting
+  needs one.
 
 ## Licence
 
