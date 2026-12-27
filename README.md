@@ -92,6 +92,11 @@ Recalculates the starting ratings for promoted and relegated clubs from
 openfootball's public-domain results, and compares them with the values in the
 scripts. It needs no API key and changes nothing.
 
+### `tools/scan_secrets.py`
+
+Looks for keys, tokens and private files in the repository and its history. See
+[Tests and secret scan](#tests-and-secret-scan).
+
 ## How the models work
 
 Each script looks at what teams have actually done: how much they scored, how
@@ -159,7 +164,7 @@ to weigh yourself, on top of what the model gives you.
 
 ## Setup
 
-You need Python 3.8 or newer. There is nothing to install: the scripts use only
+You need Python 3.12 or newer. There is nothing to install: the scripts use only
 the standard library, so there is no `requirements.txt`.
 
 Everyone uses their own API key. No key comes with the project. Register for
@@ -253,6 +258,27 @@ script should show Porto top on 88 points.
 The standard model and the Champions League script do not do a full season
 analysis, so they do not print a table. Check the fetched match count looks
 sensible instead.
+
+## Tests and secret scan
+
+Neither needs an API key, and neither contacts an API. From the main folder:
+
+```bash
+python -B -m tests
+```
+
+```bash
+python -B tools/scan_secrets.py
+```
+
+The first runs every test, and fails if any is skipped. The second ends with one of
+three results: `FULL PASS`, `FAIL` (it found something) or `INCOMPLETE` (something
+could not be inspected, which is not a pass). It needs a full Git clone. In a ZIP
+download or a shallow clone it reports `INCOMPLETE`, and so do the tests.
+
+GitHub Actions is set up to run both on every push and pull request to `main`, with
+Python 3.12 and 3.15 on Ubuntu 24.04 and Windows Server 2025. The versions in between
+are not tested there. `SETUP.md` explains what the scan covers and what it cannot see.
 
 ## Third-party data
 

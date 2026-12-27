@@ -123,6 +123,32 @@ They do not mention copies saved on a user's own computer.
 anyone else's data. Do not commit fetched matches, and check the source's terms
 before publishing figures calculated from its data.
 
+## Tests, secret scan and CI
+
+The scripts support Python 3.12 or newer. `.github/workflows/ci.yml` runs four
+combinations: Python 3.12 and 3.15, each on Ubuntu 24.04 and Windows Server 2025. Do
+not describe 3.13 or 3.14 as tested because of it. When the minimum changes, update the
+workflow, `README.md`, `SETUP.md` and this file together; a test compares them.
+
+Before every push, run both of these from the main folder:
+
+- `python -B -m tests` runs every test. It fails on a skipped test and on a test file
+  that was not loaded, which `python -m unittest` does not.
+- `python -B tools/scan_secrets.py` ends with `FULL PASS` (exit code 0), `FAIL` (1) or
+  `INCOMPLETE` (2). It starts as `INCOMPLETE`, and passes only when every check has
+  finished and every object behind the checked-out commit was read and matches its id.
+  Never turn `INCOMPLETE` into a pass or a skipped test: that was the fault in the
+  scanner it replaced. `SETUP.md` lists what it covers and what it cannot see.
+
+The workflow is read-only and holds no key. Keep it that way: `pull_request` and never
+`pull_request_target`, `contents: read`, no secrets, actions pinned to full commit ids,
+and `fetch-depth: 0`, because the scan needs the whole history. A pull request can
+change the scanner, the tests and the workflow themselves, so read those changes by
+hand: a green result does not vouch for them.
+
+The tests block connections to other computers from inside Python only. Nothing blocks
+them at the level of the operating system, and Git is not covered.
+
 ## Decisions that are deliberate
 
 **The season is always explicit.** football-data.org keys a season by its

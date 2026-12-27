@@ -3,13 +3,16 @@
 Keys here are made up, and requests go to a server on this computer only."""
 import ast
 import contextlib
+import gc
 import hashlib
 import io
 import os
 import re
+import socket
 import tempfile
 import types
 import unittest
+import warnings
 from unittest import mock
 
 from tests import _support as s
@@ -32,7 +35,12 @@ def flat(text):
 
 @contextlib.contextmanager
 def streams():
-    """Standard output and standard error, kept apart."""
+    """Standard output and standard error, kept apart.
+
+    Python warns on standard error about a socket that nobody closed, at whatever moment it clears
+    the object away. After a request that timed out in an earlier test that could be in here, so
+    such leftovers are cleared away first. Anything the script itself writes is still caught."""
+    gc.collect()
     out, err = io.StringIO(), io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
         yield out, err
@@ -97,6 +105,28 @@ class Attribution(unittest.TestCase):
                 self.assertGreater(len(api.seen), 0)
                 self.assertEqual(err.getvalue(), ATTRIBUTION + "\n")
                 self.assertNotIn(ATTRIBUTION, out.getvalue())
+
+    def test_leftovers_of_an_earlier_test_are_not_taken_for_output(self):
+        def leave_a_socket():
+            loop = [socket.socket()]                     # not closed, and only the garbage collector can find it
+            loop.append(loop)
+        ignored = io.StringIO()
+        with warnings.catch_warnings(), contextlib.redirect_stderr(ignored):
+            warnings.simplefilter("always")
+            gc.collect()
+            gc.disable()                                 # so that it is certainly still there
+            try:
+                leave_a_socket()
+                with streams() as (_, err):
+                    gc.collect()
+                self.assertEqual(err.getvalue(), "")
+                self.assertIn("unclosed", ignored.getvalue())
+                with streams() as (_, err):              # one that is left inside is still reported
+                    leave_a_socket()
+                    gc.collect()
+                self.assertIn("unclosed", err.getvalue())
+            finally:
+                gc.enable()
 
     def test_only_where_that_data_is_used(self):
         for name in s.SCRIPTS:

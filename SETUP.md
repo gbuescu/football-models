@@ -31,9 +31,21 @@ either prints anything, stop and deal with it before going further.
 
 ## Requirements
 
-Python 3.8 or newer, and nothing else. The scripts use only the standard
+Python 3.12 or newer, and nothing else. The scripts use only the standard
 library, so there is no `requirements.txt` and no virtual environment needed
 unless you want one.
+
+The automatic checks use the oldest supported version and the newest:
+
+| System | Python |
+|---|---|
+| Ubuntu 24.04 | 3.12 |
+| Ubuntu 24.04 | 3.15 |
+| Windows Server 2025 | 3.12 |
+| Windows Server 2025 | 3.15 |
+
+Python 3.13 and 3.14 should work too, but are not part of those checks. Older
+versions are not supported.
 
 ## Getting a key
 
@@ -300,6 +312,63 @@ There are four possible sources, and only the first two work today.
   not connected to a normal run: see
   [API-Football is not needed](#api-football-is-not-needed).
 
+## Tests and secret scan
+
+Run both from the main folder. Neither needs a key or contacts an API, and the tests
+use made-up keys and answers. GitHub Actions is set up to run them on every push and
+pull request to `main` (`.github/workflows/ci.yml`).
+
+### The tests
+
+```bash
+python -B -m tests
+```
+
+This runs every test file and ends with `ALL TESTS PASSED, none skipped`, or with a
+list of problems. A skipped test, or a test file that could not be loaded, counts as a
+problem. It can take a couple of minutes on Windows. The tests include the secret scan,
+so they need Git and a full clone too.
+
+### The secret scan
+
+```bash
+python -B tools/scan_secrets.py
+```
+
+| Result | Exit code | Meaning |
+|---|---|---|
+| `FULL PASS` | 0 | Every required check finished, and nothing was found |
+| `FAIL` | 1 | A credential or a prohibited file was found |
+| `INCOMPLETE` | 2 | Something could not be inspected, so this is not a pass |
+
+It looks at:
+
+- the files Git tracks or would add, and what is staged;
+- everything reachable from the checked-out commit: commit messages, file contents and
+  file names, and the messages of tags on those commits.
+
+**`INCOMPLETE` is not a pass.** A key removed from the files can still be in an older
+commit, so a scan that could not read the whole history proves nothing about it. The
+usual causes are a ZIP download, a shallow or partial clone, and Git not being
+installed. For a shallow clone, run `git fetch --unshallow` and scan again. The scan
+never downloads missing history itself.
+
+A finding gives the place and the kind of problem. It never shows the value, and it
+does not show the name of a private file. `git log --stat` with the commit it gives
+shows you which file it was. If a real key is found, replace it at the provider first.
+Removing it from the files is not enough.
+
+What it cannot do:
+
+- It knows common key formats, and values given to names such as `key` or `password`.
+  It can miss others, so even a `FULL PASS` is not proof that there is no secret.
+- It does not look at other branches, at files Git ignores (such as your own `.env`), or
+  inside archives and other compressed files.
+- It reads UTF-8, UTF-16 and UTF-32 text. It does not decode anything else, such as
+  Base64.
+- On GitHub it runs after a push, when a key in a public repository is already exposed.
+  Run it on your own computer before you push.
+
 ## Backtest (optional)
 
 `club_backtest.py` replays 2019-20 to 2025-26 against Pinnacle's odds. It works
@@ -367,6 +436,8 @@ are not staged. Then commit:
 git commit -m "Football prediction models"
 ```
 
+Before you push, run the [secret scan](#the-secret-scan). It should say `FULL PASS`.
+
 ## Creating the remote
 
 A repository can be private or public. That decides who can see the code. It does not
@@ -402,8 +473,8 @@ git ls-files
 ```
 
 Read the list. It should be the four scripts, `club_backtest.py`, `tools/`,
-`tests/`, the markdown files (including `docs/`), `LICENSE`, `.env.example` and
-`.gitignore`. If a `.env` is in there, treat the key as exposed, even in a private
+`tests/`, `.github/`, the markdown files (including `docs/`), `LICENSE`,
+`.env.example` and `.gitignore`. If a `.env` is in there, treat the key as exposed, even in a private
 repository: ask the provider to replace it, then remove the file from the history. A
 CSV export does not hold your key, but it is fetched match data, so remove it from the
 history too.
