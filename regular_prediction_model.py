@@ -378,11 +378,15 @@ def print_prediction(home, away, lh, la, league=None, kickoff=None, rho=RHO,
     print()
 
 # Corners. The same machinery as goals, but it only means anything if it is
-# fit on actual corner counts. football-data.org returns scores only, so either
-# paste counts into CORNER_DATA or set APISPORTS_KEY for the API-Football feed.
-# With neither, the model falls back to a goal-rating proxy: sides that
-# out-score and out-concede tend to out-corner as well, damped. That is
-# directionally useful, not a replacement for real corner data.
+# fit on actual corner counts. football-data.org returns scores only, so paste
+# counts into CORNER_DATA (at least 10 matches) to use real ones. Without them
+# the model falls back to a goal-rating proxy: sides that out-score and
+# out-concede tend to out-corner as well, damped. That is directionally useful,
+# not a replacement for real corner data.
+# The API-Football code below is not connected to a normal run. main() calls
+# fetch_corner_matches() without a league or season, so it returns [] and sends
+# no request, whether or not APISPORTS_KEY is set. The key is still read and
+# checked when the script loads, so a malformed value stops the script.
 # Corner settings: rough values whose exact origin is not documented.
 CORNER_BASE       = 5.0   # corners per team, so roughly 10 in an even game
 CORNER_PROXY_BETA = 0.6   # damping when deriving corner ratings from goal ratings
@@ -467,6 +471,7 @@ def print_corner_prediction(home, away, lh, la, league=None, kickoff=None):
     print()
 
 def main():
+    print("Football data provided by the Football-Data.org API", file=sys.stderr)
     # Competition codes: PL, ELC, PD, BL1, SA, FL1, CL, EL, EC, PPL
     COMPETITION, LEAGUE = "PL", "Premier League"
     season = SEASON or current_season()

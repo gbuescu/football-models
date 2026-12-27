@@ -16,6 +16,9 @@ from tests import _support as s
 
 SITE = "football-data" + ".co.uk"
 DOCS = ("README.md", "SETUP.md", "HANDOFF.md", "docs/MODEL_CHANGES.md", "docs/PARAMETER_PROVENANCE.md")
+# The one place a document may name that site: the README says that nothing of it is included.
+NOT_INCLUDED = ("**Football-Data" + ".co.uk**, a different provider with a similar name: none of its files, and no results "
+                "of the withdrawn league backtest, are in the current version.")
 HEADER = "Date,HomeTeam,AwayTeam,FTHG,FTAG,PSH,PSD,PSA,PSCH,PSCD,PSCA,P>2.5,P<2.5,PC>2.5,PC<2.5\n"
 
 
@@ -144,7 +147,10 @@ class Publication(unittest.TestCase):
 
     def test_documents(self):
         for path in DOCS:
-            text = read(path)
+            text = " ".join(read(path).split())
+            if path == "README.md":
+                self.assertEqual(text.count(NOT_INCLUDED), 1)
+                text = text.replace(NOT_INCLUDED, "")
             self.assertEqual(re.findall(r"--fetch|CLUB_BACKTEST_RESULTS|(?i:" + re.escape(SITE) + ")", text), [], path)
         for path in ("README.md", "HANDOFF.md", "docs/MODEL_CHANGES.md"):
             self.assertIn("Historical predictive performance does not establish a reliable betting edge. "

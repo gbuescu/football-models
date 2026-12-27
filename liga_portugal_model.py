@@ -698,6 +698,7 @@ def corner_ratings(competition, season, att, dff):
 
 
 def main():
+    print("Football data provided by the Football-Data.org API", file=sys.stderr)
     print("=" * 78)
     days = days_ahead()
     print(f"  LIGA PORTUGAL  |  analyse {SEASON}-{SEASON+1} in full, fit it plus "

@@ -23,15 +23,28 @@ guarantees, and they are not a betting system. Treat the output as an estimate.
 them. `docs/PARAMETER_PROVENANCE.md` shows where the priors for promoted and
 relegated clubs come from and how to recalculate them.
 
+The project is free and open source under the [MIT License](LICENSE). You bring
+your own free API key, and no paid data feed is needed.
+
+## Data attribution
+
+**Football data provided by the Football-Data.org API**
+
+The four prediction scripts get their results and fixtures from
+[football-data.org](https://www.football-data.org), and each prints this line
+when it runs. The provider's wording refers to an app or website, and it has not
+confirmed that a line in a command-line program is enough. See
+[Third-party data](#third-party-data) for the other terms.
+
 ## What is in the repo
 
 ### `regular_prediction_model.py`
 
 The standard general model. Dixon-Coles goals model with a corners predictor on
 top. Outputs 1X2, over/under 1.5, 2.5 and 3.5, both teams to score, the three
-most likely scorelines, double chance, and corner markets. It is the only script that
-can read real corner counts from a second API if you have a key for one. Set
-the competition code in `main()`. Like the league scripts, it fits last season
+most likely scorelines, double chance, and corner markets. It also contains code for
+reading real corner counts from a second API, but a normal run does not use that
+code yet. Set the competition code in `main()`. Like the league scripts, it fits last season
 plus the current one so far, and gives sides new this season a fading
 weak-side prior. That prior is generic rather than measured for your league,
 and it suits a top division: in a second division the new sides include
@@ -142,26 +155,36 @@ to weigh yourself, on top of what the model gives you.
 You need Python 3.8 or newer. There is nothing to install: the scripts use only
 the standard library, so there is no `requirements.txt`.
 
-Get a free API key from
-<https://www.football-data.org/client/register>, then copy the example
-environment file and put your key in it:
+Everyone uses their own API key. No key comes with the project. Register for
+one at <https://www.football-data.org/client/register>, then copy the example
+settings file. In Windows PowerShell:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+On macOS or Linux:
 
 ```bash
 cp .env.example .env
 ```
 
-Open `.env` and set `FOOTBALL_DATA_KEY` to your key. The file is gitignored, so
-it will not be committed. If you would rather not use a file, the scripts read
-the same variable from the environment:
+Open `.env` in a text editor, replace the placeholder after `FOOTBALL_DATA_KEY=`
+with your key, and save. Keep that file on your own computer: it is gitignored,
+and a key should never be committed, shared, shown in a screenshot or typed into
+a command. A `FOOTBALL_DATA_KEY` environment variable also works, and is used
+before the file.
 
-```bash
-export FOOTBALL_DATA_KEY=your_key_here
-```
+That is the only key you need. `regular_prediction_model.py` also contains code for
+API-Football, a separate provider, but that code is not connected to a normal run. You
+do not need an API-Football account or key, and setting `APISPORTS_KEY` would not
+change the predictions.
 
-There is one optional key, `APISPORTS_KEY`. Only `regular_prediction_model.py`
-reads it, and only to pull real corner counts from API-Football. Leave it blank
-and that script falls back to the corner proxy. The other three scripts ignore
-it entirely.
+What a free account covers is up to the provider and can change. Check its
+current [coverage](https://www.football-data.org/coverage) and
+[plans](https://www.football-data.org/pricing) before relying on a particular
+competition or season. `SETUP.md` has the full instructions, including what each
+key error means.
 
 Then run whichever script you want:
 
@@ -223,6 +246,57 @@ script should show Porto top on 88 points.
 The standard model and the Champions League script do not do a full season
 analysis, so they do not print a table. Check the fetched match count looks
 sensible instead.
+
+## Third-party data
+
+- **openfootball:** the priors for promoted and relegated clubs can be
+  recalculated from match data that openfootball publishes under CC0 1.0. That
+  does not settle where every record first came from.
+  `docs/PARAMETER_PROVENANCE.md` explains this.
+- **Football-Data.co.uk**, a different provider with a similar name: none of its
+  files, and no results of the withdrawn league backtest, are in the current version.
+
+No match data comes with this repository. The scripts save what they fetch only
+on your computer.
+
+### Third-party APIs
+
+This is a summary, not legal advice. Each provider's current terms are what count.
+This project gives you no right to redistribute what either API returns, and its MIT
+licence does not cover that data.
+
+**football-data.org** ([terms](https://www.football-data.org/about)), needed by all
+four scripts:
+
+- Keep your key confidential. The terms do not allow keys to be stored in the code
+  repositories of open source projects.
+- Each key applies to a single application. The four scripts here run independently,
+  and the provider has not said whether this local project counts as one application
+  or several. Ask the provider if that matters for your use.
+- The terms ask for the attribution shown under
+  [Data attribution](#data-attribution) in your app or website.
+- After you cancel a subscription, the terms do not permit you to reference data from
+  the API on your own site or service. Cancelling also deletes your account with the
+  provider and the data stored with it.
+
+**API-Football** ([terms](https://www.api-football.com/terms)), optional, separate from
+football-data.org and not used in a normal run:
+
+- Every developer uses their own individual account. Accounts must not be shared with
+  other developers.
+- Selling the API's data directly is prohibited without permission.
+- Access to the API is not a licence to publish its data. Publishing needs permission
+  from the relevant rights holders, and leagues, federations or event organisers may
+  have rights of their own.
+
+## Licence
+
+The project's original code is released under the [MIT License](LICENSE),
+Copyright (c) 2026 gbuescu.
+
+That licence covers this project's own work. It gives no rights over third-party
+datasets, API content, trademarks, logos or anything else licensed separately,
+and the project claims no ownership of them. Their own terms apply.
 
 ## Disclaimer
 

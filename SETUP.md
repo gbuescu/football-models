@@ -37,37 +37,172 @@ unless you want one.
 
 ## Getting a key
 
-Register for a free key at <https://www.football-data.org/client/register>.
+Everyone who runs the scripts needs their own football-data.org key. No key
+comes with the project, and you should not use someone else's. Register at
+<https://www.football-data.org/client/register>. Each key applies to a single
+application: see [Third-party APIs](#third-party-apis).
 
-The free tier gives scores and half-time scores, and allows 10 requests a
-minute. That is enough for all four scripts. Corners sit behind a paid
-statistics add-on; without it the corner output is a proxy derived from goal
-ratings, which the scripts label in their output.
+The scripts are written for the free tier, so Football Models does not need a
+paid plan. When last checked, in December 2026, that tier gave scores and
+half-time scores and allowed 10 requests a minute. What it covers is up to the
+provider and can change. Check its current
+[coverage](https://www.football-data.org/coverage) and
+[plans](https://www.football-data.org/pricing) before relying on a particular
+competition, season or feature.
+
+Corners sit behind a paid statistics add-on. Without it the corner output is a
+proxy derived from goal ratings, which the scripts label in their output.
 
 ## Configuring the key
 
-Copy the example file and edit it:
+Keep the key in a file called `.env` in the project root, next to the scripts.
+If you already have a `.env`, skip the copy step, because copying would replace
+it.
+
+**Windows (PowerShell):**
+
+```powershell
+Copy-Item .env.example .env
+```
+
+```powershell
+notepad .env
+```
+
+**macOS or Linux:**
 
 ```bash
 cp .env.example .env
 ```
 
-Set `FOOTBALL_DATA_KEY` to your key. `.env` is gitignored, so it will not be
-committed.
+Then open `.env` in any text editor.
 
-`APISPORTS_KEY` is optional. Only `regular_prediction_model.py` reads it, to
-pull real corner counts from API-Football. Leave it blank and that script uses
-the corner proxy instead. The other three scripts ignore it.
+Replace the placeholder after `FOOTBALL_DATA_KEY=` with your key and save. Put
+nothing else on that line: no spaces before the `=`, no `export`, and no comment
+after the key. Keep the file as UTF-8 text.
 
-The scripts check the environment first and fall back to `.env`, so this works
-just as well:
+In Notepad use Save, not Save As, which can add `.txt` to the name. To check the
+name on Windows:
 
-```bash
-export FOOTBALL_DATA_KEY=your_key_here
+```powershell
+Get-ChildItem -Force -Name .env*
 ```
 
-If neither is set, the script exits straight away with a message telling you
-which variable is missing, rather than failing somewhere further in.
+You should see `.env` and `.env.example`. If you see `.env.txt` instead of
+`.env`, rename it:
+
+```powershell
+Rename-Item .env.txt .env
+```
+
+In a Git clone, check that Git ignores the file. This should print `.env`:
+
+```bash
+git check-ignore .env
+```
+
+### Where the scripts look
+
+They use the first real value they find. A blank value or the placeholder counts
+as not set.
+
+1. The `FOOTBALL_DATA_KEY` environment variable.
+2. `.env` in the same folder as the script.
+3. `.env` in the folder above that one.
+
+If you use the environment variable, set it through your system's settings or a
+secret store. Typing the key into a command can leave it in your shell's
+history.
+
+The scripts send the key to football-data.org in the `X-Auth-Token` header. It is
+never part of the web address, and they do not follow redirects, so it goes to no
+other site.
+
+### If something is wrong with the key
+
+| What you see | What it means |
+|---|---|
+| `FOOTBALL_DATA_KEY is not set` | No key was found, or only the placeholder. The script stops. |
+| `FOOTBALL_DATA_KEY is set, but it is not a valid key` | There is a space, line break, stray quote or comment in it. The script stops, even if another place has a good key. |
+| `.env could not be read` | The file is not UTF-8. Save it again as UTF-8. The script stops. |
+| `API error: HTTP Error 4xx` | The key has the right form, but the provider refused the request. The key may be wrong, or your plan may not cover that competition or season. |
+
+Spaces around the key and matching quotes are removed for you. The messages never
+show the key itself.
+
+### API-Football is not needed
+
+`FOOTBALL_DATA_KEY` is the only setting you need, and the only one in `.env.example`.
+You do not need an API-Football account or key.
+
+`regular_prediction_model.py` contains code for API-Football (api-sports.io), a
+separate provider with its own account and [terms](#third-party-apis), but that code is
+not connected to a normal run. `main()` calls `fetch_corner_matches()` without a league
+or season, so it returns nothing and sends no request to API-Football. Setting
+`APISPORTS_KEY` would not change the predictions.
+
+That script does still look for `APISPORTS_KEY`, in the same places and order as the
+main key, and a malformed value stops it. If you have set one, you can remove it. The
+other three scripts ignore it.
+
+### Keeping keys private
+
+- Never commit a key, or write one into a script, example file or document.
+- Never put a key in a command, a screenshot, an issue or a support ticket.
+- football-data.org's terms say keys must be kept confidential and may not be stored
+  in the code repositories of open source projects.
+- If a key gets out, stop using it and ask the provider to replace it.
+
+## Data attribution
+
+**Football data provided by the Football-Data.org API**
+
+football-data.org's [terms](https://www.football-data.org/about) ask for this line
+in a visible place in an app or website that uses its data. Each prediction script
+prints it once when it starts. The line goes to standard error, so it appears in
+the terminal but not in a file made with `>`. If you share or publish output, or
+build on these scripts, add the line yourself and check the terms for what you may
+publish.
+
+The provider's wording refers to an app or website. It has not confirmed that a line
+in a command-line program is enough, so do not treat this as proof of compliance.
+
+## Third-party APIs
+
+This is a summary, not legal advice. Read each provider's current terms before you
+rely on it. The MIT licence covers this project's own code, not the data from either
+API, and the project gives you no right to redistribute that data.
+
+### football-data.org
+
+Needed by all four scripts. Its [terms](https://www.football-data.org/about) include:
+
+- **One application per key.** Each key applies to a single application, and you agree
+  not to use it for another. The four scripts here can each be run on their own. The
+  provider has not said whether a local command-line project like this is one
+  application or several, so this project cannot tell you that one key covers all
+  four. If it matters for your use, ask the provider.
+- **Confidential keys.** See [Keeping keys private](#keeping-keys-private).
+- **Attribution.** See [Data attribution](#data-attribution).
+- **After cancelling.** Once a subscription is cancelled, you are not permitted to
+  reference data from the API on your own site or service. Cancelling also
+  automatically deletes your account with the provider and the data stored and indexed
+  with it. The terms do not say what happens to copies saved on your own computer, so
+  ask the provider if you are unsure.
+
+### API-Football
+
+Optional, separate from football-data.org and not used in a normal run. Its
+[terms](https://www.api-football.com/terms) include:
+
+- **Individual accounts.** Every developer uses their own account. Accounts must not
+  be shared with other developers.
+- **No direct resale.** Selling the API's data directly is prohibited without
+  permission.
+- **Publication.** Access to the API is not a licence to publish its data. You need
+  the appropriate permission from the relevant rights holders.
+- **Rights in particular competitions.** Leagues, federations or event organisers may
+  have rights of their own, so check for each competition you use.
 
 ## Smoke test
 
@@ -124,9 +259,10 @@ data for the previous season, which is expected. Anything else showing as not
 found is a spelling problem in the fixture list, and worth fixing, because that
 club will silently fall back to the promoted-side prior.
 
-If the API is unreachable the scripts say so and carry on with neutral ratings
-rather than crashing. That output is not meaningful, so do not read predictions
-from a run that reported an API error. The usual cause is the rate limit of 10
+If a request fails, the scripts say so rather than crash. The two league scripts
+stop if they cannot fetch last season. Otherwise the scripts carry on with
+whatever they have, or with neutral ratings. That output is not meaningful, so do
+not read predictions from a run that reported an API error. The usual cause is the rate limit of 10
 requests a minute. The scripts wait for the limit to reset and retry once, so
 an error here usually means the API is down or the key is wrong.
 
@@ -227,6 +363,6 @@ git ls-files
 ```
 
 Read the list. It should be the four scripts, `club_backtest.py`, `tools/`,
-`tests/`, the markdown files (including `docs/`), `.env.example` and
+`tests/`, the markdown files (including `docs/`), `LICENSE`, `.env.example` and
 `.gitignore`. If a `.env` or a CSV export is in there, the
 key needs rotating again and the history needs rewriting.

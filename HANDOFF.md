@@ -60,6 +60,50 @@ its own if the paid add-on is ever added. Its field path
 could not be tested. If it returns empty on a paid plan, dump
 `api_get(f"/matches/{id}")` and fix the keys.
 
+## Keys, attribution and licence
+
+**Everyone brings their own key.** Each person who runs or maintains this
+registers for their own football-data.org key and sets it as `FOOTBALL_DATA_KEY`.
+Never pass a key on with the project. `SETUP.md` has the instructions. The key loading and request code
+(`_clean_key`, `_load_api_key`, `_open`, `api_get`) is repeated in all four
+scripts on purpose, because each one stands alone, and the tests fail if the
+copies differ. The loader checks the environment, then `.env` next to the script,
+then `.env` one folder up. `.env` is gitignored. No key belongs in source code or in
+a repository.
+
+**One key, one application.** football-data.org's terms apply each key to a single
+application. The four scripts run independently, and the provider has not said
+whether this local project is one application or several. Do not claim that one key
+covers all four. Anyone for whom it matters should ask the provider.
+
+**`APISPORTS_KEY` has no effect on a normal run yet.** It is optional and belongs to
+API-Football, a separate provider. Only `regular_prediction_model.py` reads it. Its
+`main()` calls `fetch_corner_matches()` without a league or season, so that function
+returns nothing and the corner proxy is used. Before connecting it, read
+[API-Football's terms](https://www.api-football.com/terms): accounts are individual
+and not shared between developers, direct resale of the data is prohibited without
+permission, and publishing it needs permission from the relevant rights holders,
+which can differ by competition.
+
+**The attribution line has to stay.** football-data.org's terms ask for this
+wording in a visible place:
+"Football data provided by the Football-Data.org API".
+Each script prints it once, as the first thing `main()` does. It goes to standard
+error so that standard output stays as it was. `club_backtest.py` and
+`tools/recalculate_priors.py` do not print it, because they do not use that API.
+The terms speak of an app or website, not of command-line tools. The provider has not
+confirmed this placement, so do not describe it as proven compliance.
+
+**Cancelling a football-data.org subscription.** The
+[terms](https://www.football-data.org/about) say that afterwards the customer may not
+reference data from the API on their own site or service. They also say that the
+customer's account is deleted, with the data the provider stored and indexed for it.
+They do not mention copies saved on a user's own computer.
+
+**MIT covers this project's own code only.** It does not cover API content or
+anyone else's data. Do not commit fetched matches, and check the source's terms
+before publishing figures calculated from its data.
+
 ## Decisions that are deliberate
 
 **The season is always explicit.** football-data.org keys a season by its

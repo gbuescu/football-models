@@ -521,8 +521,10 @@ def print_prediction(home, away, lh, la, league=None, kickoff=None, note=None, r
     print()
 
 
-# Corners, from football-data.org only. No third-party APIs here, unlike
-# regular_prediction_model.py, which can also read API-Football.
+# Corners, from football-data.org or from counts you paste into CORNER_DATA below
+# (used when a competition has at least 10 matches). This script has no
+# API-Football code. regular_prediction_model.py has some, but its normal run
+# never sends a request there; it takes pasted counts through its own CORNER_DATA.
 # football-data.org serves corners only on the paid statistics add-on, so on
 # the free tier fetch_corner_matches() returns [] and the model falls back to a
 # goal-rating proxy: sides that out-score and out-concede are projected to win
@@ -636,6 +638,7 @@ def print_corner_prediction(home, away, lh, la, league=None, kickoff=None, note=
 
 
 def main():
+    print("Football data provided by the Football-Data.org API", file=sys.stderr)
     days = days_ahead()
     print(f"Champions League + Championship  |  fixtures in the next {days} days")
     print("Dixon-Coles Poisson Model  (goals + corners)")
