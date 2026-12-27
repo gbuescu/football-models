@@ -127,25 +127,27 @@ ALIASES    = {}  # hand-typed fixture name -> [API spellings]; API fixtures need
 
 # The fit uses last season plus the current one so far. SEASON is the current season's
 # starting year (2026 = 2026-27); None works it out from today's date, which suits an
-# August-May league. Pin it for a calendar-year league such as the Brasileirao.
+# August-May league. Pin it for a calendar-year league such as the Brasileirao. Matches are
+# time-decayed at 0.0035 (fit_team_ratings), a value whose origin is not documented.
 SEASON = None
 # A side with no match last season (in a league, a promoted club) starts from a weak
-# prior that fades over PRIOR_GAMES games of its own results. These values sit between
-# those measured for the Premier League (0.69 / 1.25) and Liga Portugal (0.78 / 1.08);
-# use your league's own if you can measure it (docs/MODEL_CHANGES.md). In a second
-# division the newcomers include relegated clubs, which this prior would underrate.
+# prior that fades over PRIOR_GAMES games of its own results. The values are the geometric
+# mean of the rounded Premier League (0.69 / 1.25) and Liga Portugal (0.78 / 1.08) priors,
+# which are reproduced from openfootball results. That is an adopted convention, not a record
+# of how they were first chosen (docs/PARAMETER_PROVENANCE.md). Use your league's own if you
+# can measure it. In a second division the newcomers include relegated clubs, which this
+# prior would underrate. PRIOR_GAMES = 5 is a defensible choice within a fairly flat range,
+# not a proven optimum.
 NEWCOMER_ATT, NEWCOMER_DEF = 0.73, 1.16
 PRIOR_GAMES = 5
-# Dixon-Coles low-score correction, fixed rather than refitted on each run. The value
-# that best fits one season does not carry over to the next (-0.13 to +0.10 across 21
-# league-seasons, with no persistence), 0 is the pooled optimum, and refitting was no
-# better than 0 in the club backtest (docs/MODEL_CHANGES.md). fit_rho() still runs, and its
-# result is printed for information only.
+# Dixon-Coles low-score correction, fixed rather than refitted on each run. 0 means no
+# correction (docs/MODEL_CHANGES.md). It stays at 0 after an unpublished walk-forward check
+# on openfootball results, 2020-21 to 2025-26: no other fixed value was reliably better, and
+# nor was refitting. fit_rho() still runs, and its result is printed for information only.
 RHO = 0.0
-# Shrink of each 1X2 probability toward 0.5 (0 = off). It used to be 0.08, which made
-# favourites under-confident: sides priced at 65% or more won about 81% (PL) and 86% (PPL)
-# of the time. Without it 1X2 log loss improves in the club backtest and the half-time
-# prices are no worse (docs/MODEL_CHANGES.md).
+# Shrink of each 1X2 probability toward 0.5 (0 = off). It used to be 0.08, which makes every
+# favourite less confident (docs/MODEL_CHANGES.md). It stays off after the same check: no
+# strength tried was reliably better.
 ONE_X_TWO_SHRINK = 0.0
 
 def days_ahead():
@@ -340,8 +342,9 @@ def prob_to_odds(p):
 
 def top_scores(matrix, k=3):
     """The k most likely scorelines -> [((home, away), probability), ...]. A single
-    'best score' says little: in most league matches it is 1-1 at about 12%, barely
-    ahead of the next one."""
+    'best score' says little: with no low-score correction it is 1-1 whenever both
+    expected-goal figures lie between 1 and 2, and the next score is then at least
+    70% as likely."""
     cells = [((i, j), p) for i, row in enumerate(matrix) for j, p in enumerate(row)]
     return sorted(cells, key=lambda c: -c[1])[:k]
 
@@ -380,6 +383,7 @@ def print_prediction(home, away, lh, la, league=None, kickoff=None, rho=RHO,
 # With neither, the model falls back to a goal-rating proxy: sides that
 # out-score and out-concede tend to out-corner as well, damped. That is
 # directionally useful, not a replacement for real corner data.
+# Corner settings: rough values whose exact origin is not documented.
 CORNER_BASE       = 5.0   # corners per team, so roughly 10 in an even game
 CORNER_PROXY_BETA = 0.6   # damping when deriving corner ratings from goal ratings
 CORNER_DATA = [

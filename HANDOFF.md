@@ -9,9 +9,10 @@ For what the repo is and how to run it, see `README.md` and `SETUP.md`.
 ## The scripts
 
 Four scripts, all in the repository root, all standard library only, plus
-`club_backtest.py`, which tests them against bookmaker odds.
-`docs/MODEL_CHANGES.md` records what changed in October 2026 and the evidence
-for each change. Read it before changing the modelling code.
+`club_backtest.py`, which tests them against bookmaker odds in CSV files you
+supply, and `tools/recalculate_priors.py`, which re-measures the promoted and
+relegated priors. `docs/MODEL_CHANGES.md` records what changed in October 2026
+and why. Read it before changing the modelling code.
 
 `regular_prediction_model.py` is the standard model and the base the others are
 refined from. It is not a legacy file. If a competition has no script of its
@@ -82,7 +83,9 @@ target they are shrunk toward fades from the prior to league average, worth
 print `PRIOR-BASED`, and the model is echoing the assumption back. The
 Championship has its own relegated and promoted priors, and the Champions
 League one for newcomers from outside the big five leagues. All of them are
-measured, not judgment calls (`docs/MODEL_CHANGES.md`, section 6).
+measured, not judgment calls. The league ones can be recalculated from
+openfootball results with `tools/recalculate_priors.py`
+(`docs/PARAMETER_PROVENANCE.md`).
 
 **Name resolution is defensive on purpose.** Naive token matching silently
 mapped Coventry City and Hull City to Man City, on the shared token "city",
@@ -104,21 +107,17 @@ corners exist. Measured effect at mu=10.2: Over 7.5 moved from 79.7% to 76.7%,
 Over 13.5 from 15.1% to 17.4%. Goals stay Poisson with the Dixon-Coles
 correction.
 
-**`rho` is fixed at 0 in the league fits.** It used to be refitted on every run
-by a log-likelihood grid, and the result looked like a real difference between
-leagues: -0.13 for the Premier League, 0.0 for Liga Portugal. It was noise.
-Across 21 league-seasons the best value ranges from -0.13 to +0.10, and one
-season does not predict the next. Refitting was no better than zero out of
-sample, and in an unusual season it skewed every draw price. The fitted value
-is still printed for information. The Champions League fit keeps its fitted
-`rho`, which does beat zero there. Do not go back to refitting in the leagues
-without rerunning `club_backtest.py`.
+**`rho` is fixed at 0 in the league fits.** Zero means no low-score correction.
+It used to be refitted on every run by a log-likelihood grid, so a value fitted
+to one sample moved every draw price. The fitted value is still printed for
+information. The Champions League fit keeps its fitted `rho`, which does beat
+zero there. Do not go back to refitting in the leagues without testing it out of
+sample.
 
 **No 1X2 shrink.** The league scripts and the standard model used to pull each
-1X2 probability 8% toward 0.5. That made favourites under-confident: sides
-priced at 65% or more won over 80% of the time. `ONE_X_TWO_SHRINK` is 0 now.
-The mechanism is still there, so leave it off unless the backtest says
-otherwise.
+1X2 probability 8% toward 0.5, which makes every favourite's price less
+confident. `ONE_X_TWO_SHRINK` is 0 now, which means no adjustment. The mechanism
+is still there, so leave it off unless an out-of-sample test says otherwise.
 
 **Home advantage is applied once.** It comes from each competition's own
 decay-weighted home and away goal averages. The scripts used to multiply a
@@ -136,12 +135,15 @@ Portugal: 306 matches, Porto champions on 88 points, Tondela and AVS down.
 The rebuilt final table is the built-in fetch sanity check. If the champions
 are wrong, the pull is broken. Stop and fix that before reading any prediction.
 
-`club_backtest.py` replays 2019-20 to 2025-26 for the Premier League,
-Championship and Liga Portugal against Pinnacle's early and closing odds. The
-models are significantly less accurate than the market, and closing-line value
-is negative in every league, market and threshold tested. There is no edge.
+`club_backtest.py` can replay 2019-20 to 2025-26 for the Premier League,
+Championship and Liga Portugal against bookmaker odds, using CSV files you
+supply. No results from it are published here, because permission to
+redistribute figures derived from third-party data has not been established.
 The Champions League can't be tested this way, because there are no free CL
 odds.
+
+Historical predictive performance does not establish a reliable betting edge.
+No market-edge claim is made by this public validation.
 
 Also tested in a sandbox without network access: name resolution against
 realistic API spellings, promoted-prior fallthrough, negative binomial against
@@ -169,9 +171,11 @@ legs are priced in.
 
 ## If you are extending this
 
-Run `club_backtest.py` before and after any modelling change. A change worth
-keeping improves log loss walk-forward, and anything meant for betting has to
-show positive closing-line value there first.
+Test any modelling change out of sample, before and after. If you have your own
+data files, `club_backtest.py` does this walk-forward. A change worth keeping
+improves log loss, and anything meant for betting would have to show positive
+closing-line value there first. Keep reports made from third-party data out of
+the repository unless their terms allow sharing.
 
 Worth doing, in rough order of value:
 

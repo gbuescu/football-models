@@ -1,21 +1,29 @@
 """Champions League and Championship, goals and corners.
 
-A cut-down variant for knockout and cup competitions, where a full league
-season's worth of matches does not exist. Deliberately simpler than the league
-scripts: no time-decay, no half-time model, and a plain Poisson tail on corner
-totals rather than a negative binomial. It also prints a small correct-score
-grid, which the league scripts do not.
+Covers both competitions in one run, with simpler output than the league scripts:
+no half-time model, and a plain Poisson distribution for corner totals rather than
+a negative binomial. It also prints a small correct-score grid, which the league
+scripts do not.
 
-Small samples mean the ratings here overfit more than the league versions do.
-Treat the goals markets as more trustworthy than the result markets. Since
-2026-10-04 (docs/MODEL_CHANGES.md): ratings use the league scripts' sample-size
-shrinkage toward average and a 0.1 floor. Without them, one matchday of CL data
-crashed the fit (sides on 0 goals) or, floored only, priced PSG at 96% against
-Liverpool. Home advantage comes from the competition's own home/away goal
-split, applied once. Both competitions are now fitted the way the league
-scripts are (previous season plus current, time-decayed, fitted rho): for the CL
-this was the largest single gain found (docs/MODEL_CHANGES.md). fit_team_ratings
-above is kept for corner counts only.
+Goals: both competitions are fitted with the league scripts' method
+(fit_league_ratings), on previous seasons plus the current one so far: CL_HISTORY
+previous seasons for the Champions League, one for the Championship. Matches are
+time-decayed and ratings are shrunk by sample size. New sides start from priors
+that fade as they play; in the Champions League only newcomers from outside the big
+five leagues get one. Home advantage comes from the competition's own home/away
+goal averages, applied once. One pseudo-goal in each rating ratio stops a side on
+0 goals from collapsing to a rating of 0.
+
+Low-score correction (Dixon-Coles rho): the Champions League value is fitted on each
+run. The Championship value is fixed at ELC_RHO = 0, which means no correction.
+
+Walk-forward tests on football-data.org results supported fitting earlier Champions
+League seasons as well as the current one. The choice of three is only partly
+validated (docs/MODEL_CHANGES.md, sections 4 and 7). Champions League clubs play far
+fewer matches a season than league clubs, so their ratings rest on less data.
+
+Corners: fit_team_ratings below is used for corner counts only. Without corner data,
+corner ratings are derived from the goal ratings.
 """
 
 import math
@@ -139,19 +147,24 @@ CL_FIXTURES  = []
 ELC_FIXTURES = []
 
 # The Championship is a league, so it is fitted the way the league scripts are: the
-# previous season plus the current one so far, time-decayed. In the club backtest this
-# beat a current-season-only fit (docs/MODEL_CHANGES.md).
+# previous season plus the current one so far, time-decayed. The current season alone
+# gives very little to go on in August and September (docs/MODEL_CHANGES.md).
 ELC_SEASON       = current_season()   # season in progress (starting year), from today's date
-ELC_DECAY        = 0.0035
+ELC_DECAY        = 0.0035   # the league scripts' value (origin: not documented)
 # Championship low-score correction (Dixon-Coles rho), fixed rather than refitted on each
-# run: one season's best value does not carry over to the next, and 0 was no worse than
-# refitting in the club backtest (docs/MODEL_CHANGES.md). The Champions League keeps its
-# fitted rho, which does beat 0 there.
+# run. 0 means no correction (docs/MODEL_CHANGES.md). It stays at 0 after an unpublished
+# walk-forward check on openfootball results, 2020-21 to 2025-26: no other fixed value was
+# reliably better, and nor was refitting. The Champions League keeps its fitted rho, which
+# does beat 0 there.
 ELC_RHO          = 0.0
 # Priors for sides new to the division: their ratings start here and are shrunk back
-# toward them (not toward average) until their own results take over. Measured on
-# football-data.co.uk 2019-20 to 2025-26 as first-season goals scored / conceded per
-# game relative to the division average, 21 sides each way (docs/MODEL_CHANGES.md).
+# toward them (not toward average) until their own results take over. The values are
+# first-season goals scored / conceded per game relative to the division average, 2019-20
+# to 2025-26, 21 sides each way. They are reproduced by tools/recalculate_priors.py from
+# openfootball/england at commit cfb3b0c1c229263591b0cf8d6f95b5d8657d0c8d.
+# Method and limits, including what is not known about that data's own sources:
+# docs/PARAMETER_PROVENANCE.md. PRIOR_GAMES = 5 is a defensible choice within a fairly flat
+# range for the Championship, not a proven optimum. The range was not checked for the CL.
 ELC_RELEGATED_ATT, ELC_RELEGATED_DEF = 1.18, 0.79   # down from the Premier League
 ELC_PROMOTED_ATT,  ELC_PROMOTED_DEF  = 0.88, 1.10   # up from League One
 PRIOR_GAMES = 5   # a newcomer's prior fades as it plays, worth about this many games (ELC and CL)
@@ -354,8 +367,8 @@ def fit_league_ratings(matches, priors=None, n_iter=300, lr=0.01, decay=ELC_DECA
     by sample size, with one pseudo-goal per ratio. Home advantage comes from the
     weighted home/away averages, applied once. `priors` maps a team to (attack,
     defence): it starts there and is shrunk toward a target that slides from the
-    prior to 1.0 as the team plays (worth PRIOR_GAMES games). A prior that never
-    fades kept dragging newcomers back all season and cost accuracy later on."""
+    prior to 1.0 as the team plays (worth PRIOR_GAMES games), so its own results
+    gradually take over."""
     teams = set()
     for h, a, _, _, _ in matches:
         teams.add(h); teams.add(a)
@@ -470,8 +483,9 @@ def prob_to_odds(p):
 
 def top_scores(matrix, k=3):
     """The k most likely scorelines -> [((home, away), probability), ...]. A single
-    'best score' says little: in most league matches it is 1-1 at about 12%, barely
-    ahead of the next one."""
+    'best score' says little: with no low-score correction it is 1-1 whenever both
+    expected-goal figures lie between 1 and 2, and the next score is then at least
+    70% as likely."""
     cells = [((i, j), p) for i, row in enumerate(matrix) for j, p in enumerate(row)]
     return sorted(cells, key=lambda c: -c[1])[:k]
 
@@ -514,6 +528,7 @@ def print_prediction(home, away, lh, la, league=None, kickoff=None, note=None, r
 # goal-rating proxy: sides that out-score and out-concede are projected to win
 # more corners, damped. It picks up real counts on its own if the add-on is
 # ever enabled on the account.
+# Corner settings: rough values whose exact origin is not documented.
 CORNER_BASE       = 5.0    # corners per team, so roughly 10 in an even game
 CORNER_PROXY_BETA = 0.6    # damping when deriving corner ratings from goals
 HOME_CORNER_ADV   = 1.10   # home sides win slightly more corners

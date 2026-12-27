@@ -71,10 +71,10 @@ which variable is missing, rather than failing somewhere further in.
 
 ## Smoke test
 
-First check all four scripts compile:
+First check the scripts compile:
 
 ```bash
-python -m py_compile pl_model.py liga_portugal_model.py cl_corners_model.py regular_prediction_model.py club_backtest.py
+python -m py_compile pl_model.py liga_portugal_model.py cl_corners_model.py regular_prediction_model.py club_backtest.py tools/recalculate_priors.py
 ```
 
 Silence means they compiled. Then run the Premier League script, which
@@ -130,21 +130,48 @@ from a run that reported an API error. The usual cause is the rate limit of 10
 requests a minute. The scripts wait for the limit to reset and retry once, so
 an error here usually means the API is down or the key is wrong.
 
-## Backtest
+## Backtest (optional)
 
-`club_backtest.py` replays 2019-20 to 2025-26 against Pinnacle's odds. The first
-time, download the 24 football-data.co.uk CSVs (about 4 MB, into `data/clubs/`,
-gitignored as CSVs):
+`club_backtest.py` replays 2019-20 to 2025-26 against Pinnacle's odds. It works
+only on CSV files that you supply. No match or odds data comes with this repo,
+and the script downloads nothing. The prediction scripts do not need any of
+this, so skip it if you have no such files.
+
+Put your files in `data/clubs/`, which is gitignored:
+
+- **Names:** `<season>_<league>.csv`, for example `2526_E0.csv` for the 2025-26
+  Premier League. You need seasons `1819` to `2526` for `E0` (Premier League),
+  `E1` (Championship) and `P1` (Primeira Liga), 24 files in all.
+- **Match columns:** `Date` (day/month/year), `HomeTeam`, `AwayTeam`, `FTHG` and
+  `FTAG` (full-time home and away goals).
+- **Odds columns, decimal:** Pinnacle's early prices `PSH`, `PSD`, `PSA`,
+  `P>2.5`, `P<2.5` and closing prices `PSCH`, `PSCD`, `PSCA`, `PC>2.5`,
+  `PC<2.5`. A match with missing odds is left out of the market comparison.
+
+Check your data provider's terms, both for using the files and for sharing
+anything calculated from them. Then run:
 
 ```bash
-python club_backtest.py --fetch
+python club_backtest.py
 ```
 
-After that, run it without `--fetch`. It makes no API calls, but it imports the
-model scripts, so `FOOTBALL_DATA_KEY` still has to be set. It takes about two
-minutes and rewrites `docs/CLUB_BACKTEST_RESULTS.md`. The downloads are checked
-against stored checksums, and a file football-data.co.uk has since corrected is
-flagged with a warning.
+It makes no API calls, but it imports the model scripts, so `FOOTBALL_DATA_KEY`
+still has to be set. It takes a few minutes and writes its report to
+`outputs/club_backtest_results.md`, which is also gitignored. If files are
+missing it lists them. If a file differs from the copy the script was developed
+on, it prints a warning and carries on.
+
+## Recalculating the priors (optional)
+
+The starting ratings for promoted and relegated clubs can be recalculated from
+openfootball's public-domain results:
+
+```bash
+python tools/recalculate_priors.py
+```
+
+It needs an internet connection but no API key, and it changes no file.
+`docs/PARAMETER_PROVENANCE.md` explains the method and its limits.
 
 ## First commit
 
@@ -199,6 +226,7 @@ Confirm nothing unwanted made it in:
 git ls-files
 ```
 
-Read the list. It should be the four scripts, `club_backtest.py`, the
-markdown files (including `docs/`), `.env.example` and `.gitignore`. If a `.env` or a CSV export is in there, the
+Read the list. It should be the four scripts, `club_backtest.py`, `tools/`,
+`tests/`, the markdown files (including `docs/`), `.env.example` and
+`.gitignore`. If a `.env` or a CSV export is in there, the
 key needs rotating again and the history needs rewriting.

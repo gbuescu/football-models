@@ -1,31 +1,34 @@
 # Model changes, October 2026
 
-This file records what changed in the four scripts, why, and the evidence for each change. Every
-modelling change was tested walk-forward before it was adopted: each week was predicted from earlier
-matches only, and the versions were compared on paired per-match log loss, where negative means
-better and *t* is the paired t-statistic. The club backtest (`club_backtest.py`, results in
-`docs/CLUB_BACKTEST_RESULTS.md`) is the main test bed.
+This file records what changed in the four scripts and why.
 
-**These models have no edge over the market.** They are significantly less accurate than Pinnacle's
-prices, including the early price you would bet at, and closing-line value is negative in every
-league, market and threshold tested. The changes below make the models better calibrated and stop
-them failing silently. They do not make them profitable.
+**About the evidence.** The figures here come from football-data.org results, fetched by the scripts
+themselves. The home-advantage figures in section 1 are in-sample. The Champions League figures are
+walk-forward: each week was predicted from earlier matches only, and versions were compared on paired
+per-match log loss, where negative means better and *t* is the paired t-statistic.
+
+The league changes were tested on third-party files. Permission to redistribute figures derived from
+those files has not been established, so none are given here. The measured league priors can be
+recalculated from openfootball data ([PARAMETER_PROVENANCE.md](PARAMETER_PROVENANCE.md)).
+
+**Historical predictive performance does not establish a reliable betting edge. No market-edge claim is
+made by this public validation.**
 
 ## Summary
 
-| Change | Scripts | Evidence |
+| Change | Scripts | Evidence or reason |
 |---|---|---|
 | Home advantage applied once, not twice | all four | in-sample PL home goals 1.55 predicted vs 1.53 observed (was 1.86) |
-| Zero-goal collapse fixed (pseudo-goal, floor, shrinkage) | all four | the CL script crashed after matchday 1, now runs |
+| Zero-goal collapse fixed (pseudo-goal, shrinkage; floor in the CL script's corner fit only) | all four | the CL script crashed after matchday 1, now runs |
 | CL/ELC fixture names resolved, with warnings | `cl_corners_model.py` | 3 of 8 CL names silently got neutral ratings |
-| Last season plus the current one fitted | all four | Championship 1X2 −0.0099 (t −3.7), CL 1X2 −0.044 (t −6.3), standard model PL −0.044 (t −10.0) |
+| Last season plus the current one fitted | all four | CL 1X2 −0.044 (t −6.3); leagues: see section 4 |
 | Fixtures fetched from the API | all four | n/a |
-| Measured, fading priors for new sides | `pl_model.py`, `liga_portugal_model.py`, `cl_corners_model.py` | PL 1X2 −0.0058 (t −4.4), Championship −0.0034 (t −3.2), CL −0.022 (t −2.4) |
+| Measured, fading priors for new sides | `pl_model.py`, `liga_portugal_model.py`, `cl_corners_model.py` | CL 1X2 −0.022 (t −2.4); league values recalculable, see section 6 |
 | Longer CL history for returning clubs | `cl_corners_model.py` | partly validated, see section 7 |
-| Club backtest against Pinnacle odds | `club_backtest.py` | no edge, see section 9 |
+| Club backtest against bookmaker odds | `club_backtest.py` | works on files you supply, see section 9 |
 | Seasons from today's date, rate-limit retry | all four | see section 10 |
-| Low-score correction fixed at 0 in the league fits | all four (not the CL fit) | no worse than refitting, see section 11 |
-| 1X2 shrink toward 0.5 removed | `pl_model.py`, `liga_portugal_model.py`, `regular_prediction_model.py` | PL 1X2 −0.0030 (t −3.0), Liga Portugal −0.0069 (t −6.2) |
+| Low-score correction fixed at 0 in the league fits | all four (not the CL fit) | removes a fitted parameter, see section 11 |
+| 1X2 shrink toward 0.5 removed | `pl_model.py`, `liga_portugal_model.py`, `regular_prediction_model.py` | removes an arbitrary adjustment, see section 11 |
 | Three likely scores printed instead of one | all four | see section 11 |
 
 ## 1. Home advantage applied once
@@ -52,11 +55,11 @@ The rating update is `(goals / expected) ** lr`. For a side on 0 goals that is e
 went to 0 and `log(0)` crashed the script.
 
 Every ratio now adds one pseudo-goal at the expected rate, `(goals + 1) / (expected + 1)`, which is
-negligible over a season and removes the collapse. `cl_corners_model.py` also gets the league
-scripts' sample-size shrinkage and a 0.1 floor as backstops. The league scripts needed the same
+negligible over a season and removes the collapse. As backstops, `cl_corners_model.py` also gets the
+league scripts' sample-size shrinkage in both its goal and corner fits, and a 0.1 floor in the corner
+fit only. The goal fit has no floor. The league scripts needed the same
 pseudo-goal once they started fitting the current season (section 4), because promoted sides were
-then exposed to the same problem. In the walk-forward it was neutral to slightly positive: PL O/U 2.5
-−0.0060 (t −3.4), 1X2 within noise.
+then exposed to the same problem.
 
 ## 3. Name resolution in `cl_corners_model.py`
 
@@ -74,8 +77,8 @@ plus the current one (`CURRENT = SEASON + 1`), and the existing time-decay weigh
 most.
 
 **Championship.** It is now fitted the same way, on `ELC_SEASON - 1` plus `ELC_SEASON`, with
-time-decay, shrinkage and a fitted rho. Club backtest: 1X2 log loss 1.0557 vs 1.0656 for the old
-current-season-only fit (−0.0099, t −3.7).
+time-decay and shrinkage. A fit on the current season alone has very little to go on in August and
+September.
 
 **Champions League.** After one matchday a current-season-only fit knows almost nothing (it had
 Viking ahead of Bayern). The CL is now fitted on previous seasons plus the current one (see section 7
@@ -86,8 +89,6 @@ fit:
 |---|---|---|---|
 | Exact-score log-likelihood | −0.039 (t −1.5) | −0.061 (t −4.2) | −0.057 (t −4.5) |
 | 1X2 log loss | −0.033 (t −2.4) | −0.046 (t −5.8) | −0.044 (t −6.3) |
-
-This was the largest single improvement.
 
 ## 5. Fixtures from the API
 
@@ -102,8 +103,11 @@ The old promoted-side prior (0.80 attack / 1.20 defence) was a judgment call. It
 before a side's first match, after which the fit shrank the side toward league average like
 everyone else, so promoted sides were treated as average from game two.
 
-The new values are first-season goals scored and conceded per game relative to the league average,
-from football-data.co.uk 2019-20 to 2025-26 (defence above 1 means it concedes more):
+The new values are first-season goals scored and conceded per game relative to the league average
+(defence above 1 means it concedes more). The first four rows cover 2019-20 to 2025-26 and can be
+recalculated from openfootball results with `tools/recalculate_priors.py`
+([PARAMETER_PROVENANCE.md](PARAMETER_PROVENANCE.md)). The Champions League row was measured on
+football-data.org results:
 
 | New side | Sides | Attack | Defence |
 |---|---|---|---|
@@ -114,9 +118,9 @@ from football-data.co.uk 2019-20 to 2025-26 (defence above 1 means it concedes m
 | CL newcomer from outside the big five leagues | 16 | 0.63 | 1.24 |
 
 A new side starts at its prior and is shrunk toward a target that fades from the prior to 1.0 as it
-plays, worth `PRIOR_GAMES` = 5 games of its own results. A prior that never fades was tried and cost
-accuracy later in the season. Promoted sides are teams in this season's data but not last season's,
-which needs no extra API call. Relegated Championship sides are those in last season's Premier League
+plays, worth `PRIOR_GAMES` = 5 games of its own results. The exact number is a choice, not a
+measurement. Promoted sides are teams in this season's data but not last season's, which needs no
+extra API call. Relegated Championship sides are those in last season's Premier League
 (one API call). For the CL, each club's country comes from the API's CL team list. Newcomers from
 England, Spain, Germany, Italy or France stay average, because a prior for them was not reliably
 better. AS Monaco counts as France.
@@ -124,18 +128,10 @@ better. AS Monaco counts as France.
 Ratings stay normalised to a geometric mean of 1. Rescaling to the priors' mean was tried and
 dropped: these priors aren't reciprocal, and it shifted every match's goal level by about 1%.
 
-Evidence, with the priors re-measured with each test season left out:
+Champions League evidence, with the prior re-measured with each test season left out: 1X2 −0.022
+(t −2.4) over all 378 matches of 2024-25 and 2025-26.
 
-| | 1X2 (t) |
-|---|---|
-| Premier League, all matches (2660) | −0.0058 (−4.4) |
-| Premier League, promoted-side games, first 10 weeks (160) | −0.045 (−2.9) |
-| Liga Portugal, all matches (2142) | −0.0008 (−0.9), no measurable effect, kept for consistency |
-| Championship, all matches (3864) | −0.0034 (−3.2) |
-| CL, all matches, 2024-25 and 2025-26 (378) | −0.022 (−2.4) |
-
-The half-time fits use the same priors. That part is not separately tested, because the backtest
-data has no half-time odds.
+The half-time fits use the same priors. That part has not been tested separately.
 
 ## 7. CL history window
 
@@ -172,21 +168,15 @@ requests a run and retry the same way (section 10).
 ## 9. Club backtest
 
 `club_backtest.py` replays 2019-20 to 2025-26 for the Premier League, Championship and Liga Portugal
-against Pinnacle's early and closing prices (football-data.co.uk). Each week is predicted from
-earlier matches only, using each script's own fitting and scoring code.
+against Pinnacle's early and closing prices. Each week is predicted from earlier matches only, using
+each script's own fitting and scoring code.
 
-| | 1X2 log loss: model / Pinnacle early / Pinnacle close |
-|---|---|
-| Premier League (`pl_model.py`) | 0.981 / 0.962 / 0.958 |
-| Liga Portugal (`liga_portugal_model.py`) | 0.950 / 0.925 / 0.921 |
-| Championship (`cl_corners_model.py`) | 1.052 / 1.040 / 1.038 |
+It works only on CSV files you supply (`SETUP.md` lists them), and it downloads nothing. Its report goes
+to `outputs/`, which Git ignores. No results are published here, for the reason given at the top. There
+are no free CL odds, so the CL fit can't be tested this way.
 
-These figures include the changes in section 11. Every model is significantly less accurate than
-the market (t +5 to +7), and blending the model into the early price never helps, so the model
-carries no information the market lacks. Closing-line value is negative in every cell, from −2.7%
-to −4.6%, and ROI at early prices is negative too. Any future change meant for betting should show positive closing-line value here
-across leagues before anyone stakes money on it. There are no free CL odds, so the CL fit can't be
-tested this way.
+Any future change meant for betting should show positive closing-line value across leagues before anyone
+stakes money on it.
 
 ## 10. Seasons, rate limits and the standard model
 
@@ -208,77 +198,36 @@ season's data. All four now wait for the rate limit to reset and retry once.
 `regular_prediction_model.py` fetched matches with no season parameter, so it fitted the current
 season only, had no prior for new sides, and needed hand-typed fixture names to match exactly. It
 now fits last season plus the current one, time-decayed. A side with no match last season starts
-from a fading prior, `NEWCOMER_ATT/DEF` = 0.73/1.16, between the measured Premier League and Liga
-Portugal values. Hand-typed names resolve exactly, accent-insensitively or via `ALIASES`, with a
+from a fading prior, `NEWCOMER_ATT/DEF` = 0.73/1.16. That equals the geometric mean of the rounded
+Premier League and Liga Portugal priors, which is adopted here as a reproducible convention. It is not
+a proven account of how the values were first chosen. Hand-typed names resolve exactly, accent-insensitively or via `ALIASES`, with a
 warning if they don't.
-
-| Club backtest, 1X2 log loss | Before | After | Δ (t) | League script |
-|---|---|---|---|---|
-| Premier League | 1.0327 | 0.9854 | −0.044 (−10.0) | 0.9847 |
-| Liga Portugal | 1.0394 | 0.9570 | −0.081 (−14.8) | 0.9571 |
-
-Almost all of the gain comes from adding the second season. The prior's values come from these two
-leagues, so that part is not an out-of-sample test. Like every model here, it has negative
-closing-line value.
 
 ## 11. Low-score correction, 1X2 shrink and likely scores
 
-The "best score" line read 1-1 for most league matches, which prompted a check on 8,666
-walk-forward matches.
+When no low-score correction is applied, 1-1 is the modal scoreline whenever both expected-goal rates
+are between 1 and 2. The next-most-likely scoreline is at least 70% as probable under the independent
+Poisson distributions. The scripts now print the three most likely scores instead of one.
 
-Most of it is arithmetic. When both expected-goal figures lie between 1 and 2, the most likely score
-is 1-1, and that holds in 61% of league matches. It also matches reality: 1-1 is the most common
-score (12.0%, ahead of 1-0 at 10.3% and 2-1 at 8.8%). When the model picked 1-1 it priced it at
-12.0% and it happened 13.1% of the time, so the pick is calibrated. It just says little, because the
-runner-up score averages 10.4%. The scripts now print the three most likely scores instead of one.
+The Dixon-Coles correction (`rho`) moves probability between low scores. A negative `rho` takes it from
+1-0 and 0-1 and gives it to 0-0 and 1-1. It was refitted on every run, so a value fitted to one sample
+of matches moved every draw price.
 
-The Dixon-Coles correction (`rho`) made it worse, and that part was a real fault. A negative `rho`
-moves probability from 1-0 and 0-1 to 0-0 and 1-1. It was refitted on every run from about 400
-matches, and the fitted value was noise. The best value for a single season ranges from −0.13 to
-+0.10 across 21 league-seasons, and one season's value does not predict the next (correlation
-−0.14). Pooled, the best value is 0.00, and refitting each week was no better than zero out of
-sample (exact score +0.0005, t +1.6). The Premier League's 2025-26 season happened to fit −0.13, the
-most negative of the 21, so `pl_model.py` was pricing every draw about three points too high. As a
-fixed value over all the test matches, −0.13 costs +0.0053 on exact scores (t +4.7) and +0.0014 on
-1X2 (t +2.3).
+`rho` is now fixed at 0, meaning no correction, in `pl_model.py`, `liga_portugal_model.py`,
+`regular_prediction_model.py` and the Championship half of `cl_corners_model.py`. This removes a fitted
+parameter. The scripts still compute the fitted value and print it for information. The Champions League
+fit keeps its fitted `rho`: it always lands on +0.05 and beats zero on 1X2 there (−0.0025, t −2.4, 378
+matches). Over/under prices do not depend on `rho`, since the correction only moves probability between
+scores with fewer than three goals.
 
-`rho` is now fixed at 0 in `pl_model.py`, `liga_portugal_model.py`, `regular_prediction_model.py`
-and the Championship half of `cl_corners_model.py`. The scripts still compute the fitted value and
-print it for information. The Champions League fit keeps its fitted `rho`: it always lands on +0.05
-and beats zero on 1X2 there (−0.0025, t −2.4, 378 matches). Over/under prices do not depend on
-`rho`, since the correction only moves probability between scores with fewer than three goals.
-
-| 1X2 log loss | `rho` refitted | `rho` fixed at 0 | Δ (t) |
-|---|---|---|---|
-| Premier League | 0.9847 | 0.9843 | −0.0002 (−0.7) |
-| Liga Portugal | 0.9571 | 0.9570 | −0.0000 (−0.1) |
-| Championship | 1.0521 | 1.0517 | −0.0003 (−1.7) |
-
-The gain is not significant. The reason for the change is that it removes a fitted parameter that
-carried no signal.
-
-The same check turned up a larger problem in the 1X2 prices. The league scripts and the standard
-model pulled each 1X2 probability 8% toward 0.5, for full-time and half-time prices. That made
-favourites under-confident: sides priced at 65% or more (71% on average) won 80.6% of the time in
-the Premier League and 85.9% in Liga Portugal. The shrink is now off (`ONE_X_TWO_SHRINK = 0.0`).
-
-| 1X2 log loss | 8% shrink | No shrink | Δ (t) | Gap to Pinnacle's close |
-|---|---|---|---|---|
-| Premier League | 0.9843 | 0.9810 | −0.0030 (−3.0) | +0.0260 to +0.0226 |
-| Liga Portugal | 0.9570 | 0.9500 | −0.0069 (−6.2) | +0.0360 to +0.0290 |
-
-A separate walk-forward on half-time scores found no shrink neutral in the Premier League (t −0.1)
-and better in Liga Portugal (−0.0023, t −2.3). `cl_corners_model.py` never had a shrink.
-Closing-line value did not move (Premier League −2.7% to −2.8%, Liga Portugal −4.4%), so none of
-this creates an edge.
-
-Without the shrink, predicted full-time draws run slightly low at `rho` 0: 22.8% against 23.6%
-observed in the Premier League, and 23.8% against 25.0% in Liga Portugal. A small negative fixed
-`rho` would close that, but the difference in log loss is within noise, so `rho` stays at 0.
+The league scripts and the standard model also pulled each 1X2 probability 8% toward 0.5, for full-time
+and half-time prices. That makes every favourite less confident than the ratings imply. The shrink is
+now off (`ONE_X_TWO_SHRINK = 0.0`), so the printed probabilities are the model's own.
+`cl_corners_model.py` never had a shrink.
 
 ## Known limitations
 
-There is no edge (section 9).
+No betting edge is claimed. See the note at the top.
 
 CL returners and strong newcomers are rated crudely. Weak returners like Slovan Bratislava come out
 too generous, and strong clubs from strong non-big-five leagues that are new to the window, such as

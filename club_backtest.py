@@ -1,8 +1,10 @@
 ﻿"""Walk-forward backtest of the club scripts against bookmaker odds.
 
-Data: football-data.co.uk results with Pinnacle odds for the Premier League
-(E0), Championship (E1) and Primeira Liga (P1), seasons 2018-19 to 2025-26.
-Run `python club_backtest.py --fetch` once to download them into data/clubs/.
+Data: your own CSV files, placed in data/clubs/. This script downloads nothing and
+no match data comes with it. It reads one file per league and season, for the
+Premier League (E0), Championship (E1) and Primeira Liga (P1), 2018-19 to 2025-26:
+results, plus Pinnacle odds in the columns listed under COLUMNS. SETUP.md has the
+details.
 
 Every week (Monday to Sunday) of 2019-20 to 2025-26 is predicted from matches
 played before that Monday only, using each script's own fitting and scoring
@@ -22,7 +24,8 @@ season out), so a season's own results never inform its priors.
 The benchmark is Pinnacle: its early price (collected Friday for weekend games,
 Tuesday for midweek, i.e. when the scripts would be run) and its closing price.
 Bets are simulated at the early price; closing-line value (CLV) says whether
-those prices were beaten by the close. Writes docs/CLUB_BACKTEST_RESULTS.md.
+those prices were beaten by the close. The report goes to outputs/, which Git
+ignores: check your data provider's terms before sharing it.
 """
 import contextlib
 import csv
@@ -33,18 +36,19 @@ import os
 import statistics
 import sys
 import time
-import urllib.request
 from collections import namedtuple
 from concurrent.futures import ProcessPoolExecutor
 from datetime import date, datetime, timedelta
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(HERE, "data", "clubs")
-REPORT_PATH = os.path.join(HERE, "docs", "CLUB_BACKTEST_RESULTS.md")
-URL = "https://www.football-data.co.uk/mmz4281/{season}/{div}.csv"
+REPORT_PATH = os.path.join(HERE, "outputs", "club_backtest_results.md")
 SEASONS = ["1819", "1920", "2021", "2122", "2223", "2324", "2425", "2526"]
 LEAGUES = {"E0": "Premier League", "E1": "Championship", "P1": "Primeira Liga"}
-# SHA-256 of the files as downloaded on 2026-10-04 (the report was generated from these).
+COLUMNS = ("Date HomeTeam AwayTeam FTHG FTAG, Pinnacle early odds PSH PSD PSA P>2.5 P<2.5, "
+           "Pinnacle closing odds PSCH PSCD PSCA PC>2.5 PC<2.5")
+# The files this script reads, with the SHA-256 of the copies it was developed on. Another
+# copy works too: a different checksum is a warning, not an error.
 FILES = {
     "1819_E0.csv": "7c096b3c2ecd54c6993d22eeea73450c2bde11e3457238b226b8f43c62dfc35e",
     "1819_E1.csv": "112eedf787e26e00aac1442ef86e7fee5d4a43f86552ff2dac31ceb95a849487",
@@ -101,29 +105,24 @@ Pred = namedtuple("Pred", "match p1x2 p_over")
 
 # ----------------------------- data ---------------------------------------
 
-def fetch_data():
-    os.makedirs(DATA_DIR, exist_ok=True)
-    for name in FILES:
-        season, div = name[:-4].split("_")
-        with urllib.request.urlopen(URL.format(season=season, div=div)) as resp, \
-                open(os.path.join(DATA_DIR, name), "wb") as f:
-            f.write(resp.read())
-        time.sleep(1)
-    print(f"  downloaded {len(FILES)} files into data/clubs/")
-
-
 def check_data():
+    missing = [name for name in FILES if not os.path.exists(os.path.join(DATA_DIR, name))]
+    if missing:
+        raise SystemExit(
+            f"{len(missing)} of the {len(FILES)} data files are missing from data/clubs/:\n"
+            f"  {', '.join(missing)}\n"
+            "This script does not download data. Put in your own copies, obtained under their provider's terms.\n"
+            "Names: <season>_<league>.csv, where 2526 is 2025-26 and E0, E1, P1 are the Premier League,\n"
+            f"Championship and Primeira Liga. Columns: {COLUMNS}.\n"
+            "The prediction scripts do not need these files.")
     changed = []
     for name, want in FILES.items():
-        path = os.path.join(DATA_DIR, name)
-        if not os.path.exists(path):
-            raise SystemExit(f"Missing data/clubs/{name} -- run: python club_backtest.py --fetch")
-        with open(path, "rb") as f:
+        with open(os.path.join(DATA_DIR, name), "rb") as f:
             if hashlib.sha256(f.read()).hexdigest() != want:
                 changed.append(name)
-    if changed:   # football-data.co.uk occasionally corrects old files
-        print(f"  [warn] {len(changed)} file(s) differ from the 2026-10-04 download "
-              f"(e.g. {changed[0]}); results may differ slightly from the committed report.")
+    if changed:
+        print(f"  [warn] {len(changed)} file(s) differ from the copies this script was developed on "
+              f"(e.g. {changed[0]}), so results may differ too.")
 
 
 def _odds(row, *keys):
@@ -392,8 +391,8 @@ def fmt_season(s):
 
 
 def main():
-    if "--fetch" in sys.argv:
-        fetch_data()
+    if len(sys.argv) > 1:
+        raise SystemExit("club_backtest.py takes no options. It reads your own files from data/clubs/ (see SETUP.md).")
     check_data()
     t0 = time.time()
     with ProcessPoolExecutor(max_workers=len(CONFIGS)) as pool:
@@ -404,7 +403,7 @@ def main():
            f"Generated by `club_backtest.py` on {date.today().isoformat()} in {time.time() - t0:.0f}s. "
            "Do not edit by hand; re-run the script.", "",
            "## Setup", "",
-           "- **Data:** football-data.co.uk, Premier League (E0), Championship (E1) and Primeira Liga (P1), "
+           "- **Data:** user-supplied CSV files, Premier League (E0), Championship (E1) and Primeira Liga (P1), "
            f"{fmt_season(SEASONS[0])} to {fmt_season(SEASONS[-1])}.",
            f"  The test seasons are {fmt_season(SEASONS[1])} to {fmt_season(SEASONS[-1])}; {fmt_season(SEASONS[0])} "
            "is fitting history only.",

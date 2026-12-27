@@ -15,13 +15,13 @@ use different constants, different priors, and in places different modelling
 layers, because the competitions behave differently.
 
 These are useful for research and as a fair-price sanity check. They are not
-guarantees, and they are not a betting system. `club_backtest.py` replays seven
-seasons against Pinnacle's odds, and the result is clear: the models are less
-accurate than the market and have no edge over it (closing-line value is
-negative in every league and market tested). Treat the output as an estimate.
+guarantees, and they are not a betting system. Treat the output as an estimate.
 
-`docs/MODEL_CHANGES.md` describes the October 2026 changes and the evidence for
-each, and `docs/CLUB_BACKTEST_RESULTS.md` has the full backtest.
+> Historical predictive performance does not establish a reliable betting edge. No market-edge claim is made by this public validation.
+
+`docs/MODEL_CHANGES.md` describes the October 2026 changes and the reasons for
+them. `docs/PARAMETER_PROVENANCE.md` shows where the priors for promoted and
+relegated clubs come from and how to recalculate them.
 
 ## What is in the repo
 
@@ -49,10 +49,10 @@ and away scoring.
 ### `liga_portugal_model.py`
 
 A refined Liga Portugal version, built on the same two-stage shape as the
-Premier League script. Tuned separately: home advantage, measured from the
-league's own scoring, is noticeably stronger, the promoted-club prior is its
-own, and name matching has to cope with accented spellings rather than clubs
-sharing common words.
+Premier League script. Tuned separately: home advantage is measured from the
+league's own home and away scoring, the promoted-club prior is its own, and name
+matching has to cope with accented spellings rather than clubs sharing common
+words.
 
 ### `cl_corners_model.py`
 
@@ -66,13 +66,18 @@ correct score grid the league scripts do not.
 
 ### `club_backtest.py`
 
-The walk-forward backtest against Pinnacle's early and closing prices, for the
-Premier League, Championship and Liga Portugal. It uses each script's own
-fitting code, so it tests what the scripts actually do. It needs the
-football-data.co.uk CSVs, which `python club_backtest.py --fetch` downloads
-once into `data/clubs/`. It writes `docs/CLUB_BACKTEST_RESULTS.md`. Any
-modelling change should show positive closing-line value here before anyone
-stakes money on it.
+A walk-forward backtest against bookmaker odds, for the Premier League,
+Championship and Liga Portugal. It uses each script's own fitting code, so it
+tests what the scripts actually do. It works only on CSV files you supply: no
+match or odds data comes with this repo, and the script downloads nothing.
+`SETUP.md` lists the files and columns it expects. The prediction scripts do
+not need it.
+
+### `tools/recalculate_priors.py`
+
+Recalculates the starting ratings for promoted and relegated clubs from
+openfootball's public-domain results, and compares them with the values in the
+scripts. It needs no API key and changes nothing.
 
 ## How the models work
 
@@ -88,16 +93,19 @@ scripts widen the range on corner totals instead of treating them like goals.
 
 The scripts also carry the Dixon-Coles low-score correction, which moves
 probability between 0-0, 1-0, 0-1 and 1-1. In the league fits it is fixed at
-zero. It used to be refitted on every run, and the fitted value turned out to
-be noise: what suited one season said nothing about the next. The Champions
-League fit still estimates it. `docs/MODEL_CHANGES.md` has the evidence.
+zero, which means no correction. The Champions League fit still estimates it.
+`docs/MODEL_CHANGES.md`, section 11, explains why.
 
-The refined scripts add layers the standard model does not have. Weighting
-recent matches more heavily than early-season ones. Reducing how far a team's
-rating can drift when it has played few matches. A separate model fitted on
-half-time scores, for half-time markets. Newly promoted clubs start from a
-weak-side rating measured on past promoted sides, which fades as they build up
-their own record.
+All four scripts weight recent matches more heavily than older ones, and limit
+how far a team's rating can drift when it has played few matches. The two league
+scripts add layers the standard model does not have: a full analysis of last
+season, a separate model fitted on half-time scores for half-time markets, and
+the wider range on corner totals.
+
+Clubs new this season start from a prior that fades as they build up their own
+record. In the standard model it is one generic weak-side rating for any league.
+In the league scripts it is measured on past sides promoted to that league, and
+`cl_corners_model.py` has measured priors of its own.
 
 Reliability improves once a season is under way and there is enough of a match
 record to fit. Early-season predictions are weak, and matchday one is the worst

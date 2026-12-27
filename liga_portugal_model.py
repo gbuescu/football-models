@@ -111,25 +111,27 @@ MIN_MATCHES = 40             # below this the ratings are meaningless
 # Home advantage is not a constant here: the season's own (decay-weighted) home and
 # away goal averages already carry it, so it is applied exactly once. A hand-set
 # HOME_ADV used to multiply on top and double-count it (docs/MODEL_CHANGES.md).
-DECAY       = 0.0035         # time-decay, so late-season form outweighs August
-# Dixon-Coles low-score correction, fixed rather than refitted on each run. The value
-# that best fits one season does not carry over to the next (-0.13 to +0.10 across 21
-# league-seasons, with no persistence), 0 is the pooled optimum, and refitting was no
-# better than 0 in the club backtest (docs/MODEL_CHANGES.md). fit_rho() still runs, and its
-# result is printed for information only.
+DECAY       = 0.0035         # time-decay, so late-season form outweighs August (origin not documented)
+# Dixon-Coles low-score correction, fixed rather than refitted on each run. 0 means no
+# correction (docs/MODEL_CHANGES.md). It stays at 0 after an unpublished walk-forward check
+# on openfootball results, 2020-21 to 2025-26: no other fixed value was reliably better, and
+# nor was refitting. fit_rho() still runs, and its result is printed for information only.
 RHO         = 0.0
-# Shrink of each 1X2 probability toward 0.5 (0 = off). It used to be 0.08, which made
-# favourites under-confident: sides priced at 65% or more won about 81% (PL) and 86% (PPL)
-# of the time. Without it 1X2 log loss improves in the club backtest and the half-time
-# prices are no worse (docs/MODEL_CHANGES.md).
+# Shrink of each 1X2 probability toward 0.5 (0 = off). It used to be 0.08, which makes every
+# favourite less confident (docs/MODEL_CHANGES.md). It stays off after the same check: no
+# strength tried was reliably better, for full-time or half-time prices.
 ONE_X_TWO_SHRINK = 0.0
 
 # Promoted sides have no top-flight record to fit against. Attack below 1 means
-# scores less than league average, defence above 1 means concedes more. Measured on
-# football-data.co.uk 2019-20 to 2025-26 as first-season goals scored / conceded per
-# game vs the league average (19 sides promoted to the Primeira Liga; was a judgment-call 0.80/1.20).
+# scores less than league average, defence above 1 means concedes more. The values are
+# first-season goals scored / conceded per game vs the league average, 2019-20 to 2025-26
+# (19 sides promoted to the Primeira Liga; was a judgment-call 0.80/1.20). They are
+# reproduced by tools/recalculate_priors.py from openfootball/europe at commit
+# ad0889ecbffdeee33bb2681cb9c7c4e72f1b76ab. Method and limits, including what is
+# not known about that data's own sources: docs/PARAMETER_PROVENANCE.md.
 # A promoted side starts here and is shrunk toward a target that fades from this
-# prior to league average as it plays (docs/MODEL_CHANGES.md).
+# prior to league average as it plays (docs/MODEL_CHANGES.md). PRIOR_GAMES = 5 is a
+# defensible choice within a fairly flat range, not a proven optimum.
 PROMOTED_ATT = 0.78
 PROMOTED_DEF = 1.08
 PRIOR_GAMES  = 5      # the prior is worth about this many games of the side's own results
@@ -139,6 +141,7 @@ PROMOTED     = {"Maritimo", "Academico Viseu"}   # up from Liga Portugal 2
 
 EXPORT_CSV   = f"liga_portugal_{SEASON}_{(SEASON + 1) % 100:02d}_matches.csv"
 
+# Corner settings: rough values whose exact origin is not documented.
 CORNER_BASE       = 5.0    # corners per team, so roughly 10 in an even game
 CORNER_PROXY_BETA = 0.6    # damping when deriving corner form from goal form
 HOME_CORNER_ADV   = 1.10   # home sides win slightly more corners
@@ -550,8 +553,9 @@ def prob_to_odds(p):
 
 def top_scores(matrix, k=3):
     """The k most likely scorelines -> [((home, away), probability), ...]. A single
-    'best score' says little: in most league matches it is 1-1 at about 12%, barely
-    ahead of the next one."""
+    'best score' says little: with no low-score correction it is 1-1 whenever both
+    expected-goal figures lie between 1 and 2, and the next score is then at least
+    70% as likely."""
     cells = [((i, j), p) for i, row in enumerate(matrix) for j, p in enumerate(row)]
     return sorted(cells, key=lambda c: -c[1])[:k]
 
