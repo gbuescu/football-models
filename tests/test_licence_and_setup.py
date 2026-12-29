@@ -3,6 +3,7 @@
 Keys here are made up, and requests go to a server on this computer only."""
 import ast
 import contextlib
+import csv
 import gc
 import hashlib
 import io
@@ -22,6 +23,7 @@ ATTRIBUTION = "Football data provided by the Football-Data.org API"
 NOTICE = "Copyright (c) 2026 gbuescu"
 API = "https://api.football-data.org/v4"
 DOCS = ("README.md", "SETUP.md", "HANDOFF.md")
+LEAGUES = ("pl_model", "liga_portugal_model")            # these can also write a CSV
 
 
 def read(path):
@@ -83,14 +85,24 @@ class Attribution(unittest.TestCase):
                 mod.api_get = fake_api
                 with s.empty_folder() as folder, s.arguments(name + ".py"), mock.patch.object(mod.time, "sleep"):
                     mod.main()
-                    saved = ""
-                    for path in os.listdir(folder):
-                        with open(path, encoding="utf-8") as f:
-                            saved += f.read()
+                    self.assertEqual(os.listdir(folder), [], "a file was written without being asked for")
                 self.assertEqual(err.getvalue(), ATTRIBUTION + "\n")
-                self.assertNotIn(ATTRIBUTION, out.getvalue() + saved)
+                self.assertNotIn(ATTRIBUTION, out.getvalue())
                 self.assertIn("1X2", out.getvalue())
-                self.assertEqual(bool(saved), name in ("pl_model", "liga_portugal_model"))
+
+    def test_a_csv_only_on_request_and_with_the_source_in_every_row(self):
+        for name in LEAGUES:
+            with self.subTest(script=name), streams(), s.empty_folder() as folder, \
+                    s.arguments(name + ".py", "--export-csv", "my_matches.csv"):
+                mod = s.load(name)
+                mod.api_get = fake_api
+                with mock.patch.object(mod.time, "sleep"):
+                    mod.main()
+                self.assertEqual(os.listdir(folder), ["my_matches.csv"])
+                with open("my_matches.csv", encoding="utf-8", newline="") as f:
+                    rows = list(csv.DictReader(f))
+                self.assertGreater(len(rows), 0)
+                self.assertEqual({row["source"] for row in rows}, {ATTRIBUTION})
 
     def test_shown_once_when_run_as_a_program_that_gets_no_data(self):
         for name in s.SCRIPTS:
@@ -130,7 +142,7 @@ class Attribution(unittest.TestCase):
 
     def test_only_where_that_data_is_used(self):
         for name in s.SCRIPTS:
-            self.assertEqual(s.source(name).count(ATTRIBUTION), 1, name)
+            self.assertEqual(s.source(name).count(ATTRIBUTION), 2 if name in LEAGUES else 1, name)      # and in the CSV
         for name in ("club_backtest", "tools/recalculate_priors"):
             self.assertNotIn(ATTRIBUTION, s.source(name), name)
 

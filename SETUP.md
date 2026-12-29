@@ -153,9 +153,9 @@ not connected to a normal run. `main()` calls `fetch_corner_matches()` without a
 or season, so it returns nothing and sends no request to API-Football. Setting
 `APISPORTS_KEY` would not change the predictions.
 
-That script does still look for `APISPORTS_KEY`, in the same places and order as the
-main key, and a malformed value stops it. If you have set one, you can remove it. The
-other three scripts ignore it.
+Only if that function were called with both would the script look for `APISPORTS_KEY`,
+in the same places and order as the main key. If you have set one, you can remove it.
+The other three scripts ignore it.
 
 ### Keeping keys private
 
@@ -250,7 +250,10 @@ The script fetches the season, then prints a summary of it, then the fitted
 ratings, then the predictions. Working through it in order:
 
 It should report 380 finished matches fetched for a completed Premier League
-season, and write a CSV of the match record next to the script.
+season. It writes no file. If you want the match record as a CSV for your own use,
+add `--export-csv NAME_matches.csv` with a name of your choice. Every row names the
+source, and an existing file is never replaced. Naming the source is not permission
+to share the data.
 
 It then prints the final table, rebuilt from the matches it just fetched. For
 2025-26 that means Arsenal top on 85 points, with West Ham, Burnley and Wolves

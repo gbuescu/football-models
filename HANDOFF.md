@@ -79,7 +79,8 @@ registers for their own football-data.org key and sets it as `FOOTBALL_DATA_KEY`
 Never pass a key on with the project. `SETUP.md` has the instructions. The key loading and request code
 (`_clean_key`, `_load_api_key`, `_open`, `api_get`) is repeated in all four
 scripts on purpose, because each one stands alone, and the tests fail if the
-copies differ. The loader checks the environment, then `.env` next to the script,
+copies differ. For now `cl_corners_model.py` still has the older `_open` and `api_get`,
+and it reads its key when it is loaded. The loader checks the environment, then `.env` next to the script,
 then `.env` one folder up. `.env` stays on the local machine and is gitignored, and
 `.env.example` holds placeholders only. No key belongs in source code or in a
 repository, private or public: a private repository is a choice about who sees the

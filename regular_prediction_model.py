@@ -10,6 +10,7 @@ Fixtures come from the API (every scheduled match in the next DAYS_AHEAD days, o
 --days N) unless FIXTURES lists specific games. Standard library only.
 """
 
+import argparse
 import math
 import os
 import re
@@ -21,6 +22,7 @@ import urllib.request
 import json
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
+from http.client import responses
 
 
 def _clean_key(var, value):
@@ -77,7 +79,7 @@ def current_season(today=None):
     return today.year if today.month >= 6 else today.year - 1
 
 
-API_KEY  = _load_api_key()
+API_KEY  = None   # read at the first request (api_get), so importing this file needs no key
 BASE_URL = "https://api.football-data.org/v4"
 
 TIMEOUT = 30   # seconds to wait for the API before giving up
@@ -91,35 +93,53 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def _open(req, _opener=urllib.request.build_opener(_NoRedirect)):
-    """urlopen for requests that carry an API key."""
+    """Send a request that carries an API key -> the answer, read as JSON.
+    A server can repeat the key in its reason, headers or body, so an error keeps only the
+    status code or the kind of error, in our own words, and never the original error."""
     try:
-        return _opener.open(req, timeout=TIMEOUT)
+        with _opener.open(req, timeout=TIMEOUT) as resp:
+            return json.loads(resp.read())
     except urllib.error.HTTPError as e:
-        if not 300 <= e.code < 400:
-            raise
         e.close()
-        raise RuntimeError(f"the API answered with a redirect (HTTP {e.code}); it was not followed, "
-                           "so the key went nowhere else") from None
+        if 300 <= e.code < 400:
+            error = RuntimeError(f"the API answered with a redirect (HTTP {e.code}); it was not followed, "
+                                 "so the key went nowhere else")
+        else:
+            reset = e.headers.get("X-RequestCounter-Reset")
+            if reset is not None:   # keep a plain number of seconds; "" stands for anything else
+                reset = str(reset).strip()
+                reset = reset if re.fullmatch("[0-9]{1,4}", reset) else ""
+            error = urllib.error.HTTPError("", e.code, responses.get(e.code, "unknown status"),
+                                           {"X-RequestCounter-Reset": reset}, None)
+    except Exception as e:
+        cause = e.reason if isinstance(getattr(e, "reason", None), Exception) else e
+        error = (TimeoutError("the request timed out") if isinstance(cause, TimeoutError) else
+                 RuntimeError(f"no usable answer from the API ({type(cause).__name__})"))
+    raise error   # only here: raised above, it would carry the original error along
 
 
 def api_get(endpoint, params=None):
+    global API_KEY
+    if API_KEY is None:
+        API_KEY = _load_api_key()
     url = f"{BASE_URL}{endpoint}"
     if params:
         url += "?" + "&".join(f"{k}={v}" for k, v in params.items())
     req = urllib.request.Request(url, headers={"X-Auth-Token": API_KEY})
     try:
-        with _open(req) as resp:
-            return json.loads(resp.read())
+        return _open(req)
     except urllib.error.HTTPError as e:
         if e.code != 429:
             raise
+        if e.headers.get("X-RequestCounter-Reset") == "":
+            raise RuntimeError("the API's rate limit was reached (HTTP 429) and its reset time is not usable; "
+                               "not retried") from None
         # Over the free tier's 10 requests a minute: wait for the counter to reset and
         # retry once, rather than silently fitting without a season.
         wait = int(e.headers.get("X-RequestCounter-Reset") or 60) + 1
         print(f"  [rate limit] waiting {wait}s...")
         time.sleep(wait)
-        with _open(req) as resp:
-            return json.loads(resp.read())
+        return _open(req)
 
 DAYS_AHEAD = 7   # fixture window in days; override with --days N
 FIXTURES   = []  # optional manual list: ("Home Team", "Away Team", "Kickoff")
@@ -150,11 +170,130 @@ RHO = 0.0
 # strength tried was reliably better.
 ONE_X_TWO_SHRINK = 0.0
 
+
+OPTIONS  = {}   # what the command line asked for (options block at the end of this file)
+MAX_DAYS = 30   # the longest fixture window that --days accepts
+
+
+def read_options(args, checks):
+    """The command line -> only what was given, e.g. {"days": 14}. checks: {option: the function
+    that checks its value}. Anything unknown, repeated or unusable ends the run with a usage message."""
+    parser = argparse.ArgumentParser(allow_abbrev=False)
+    for option, check in checks.items():
+        parser.add_argument(option, type=check, action="append", help=check.__doc__)
+    given = {name: values for name, values in vars(parser.parse_args(args)).items() if values}
+    for name, values in given.items():
+        if len(values) > 1:
+            parser.error(f"argument --{name.replace('_', '-')}: given more than once")
+    return {name: values[0] for name, values in given.items()}
+
+
+def _days(text):
+    """how many days ahead to look for fixtures, 1 to 30"""
+    if re.fullmatch("[0-9]{1,2}", text) and 1 <= int(text) <= MAX_DAYS:
+        return int(text)
+    raise argparse.ArgumentTypeError(f"needs a whole number from 1 to {MAX_DAYS}")
+
+
+def _malformed(where, field, problem):
+    """The error for an answer that arrived but cannot be right. It names our own request and the
+    field, and never the value: a server could have put anything there, the API key included."""
+    return RuntimeError(f"unusable answer from the API ({where}): {field} {problem} (value not shown)")
+
+
+def _matches(data, where, key="matches"):
+    """The list of matches in an answer; every entry is an object."""
+    if not isinstance(data, dict):
+        raise _malformed(where, "the answer", "is not an object")
+    found = data.get(key)
+    if not isinstance(found, list):
+        raise _malformed(where, key, "is missing or not a list")
+    for i, entry in enumerate(found, 1):
+        if not isinstance(entry, dict):
+            raise _malformed(where, f"{key} entry {i}", "is not an object")
+    return found
+
+
+def _part(whole, field, where):
+    """The object at the end of a field path such as score.fullTime; {} if it is missing or null."""
+    part = whole.get(field.split(".")[-1])
+    if part is None:
+        return {}
+    if not isinstance(part, dict):
+        raise _malformed(where, field, "is not an object")
+    return part
+
+
+def _count(value, where, field):
+    """A whole number, 0 or more -> int. 2.0 and "2" count as 2, as they always have."""
+    number = None
+    if type(value) is int or type(value) is float and value.is_integer():   # True, nan and inf are neither
+        number = int(value)
+    elif isinstance(value, str) and re.fullmatch(r"\s*[0-9]+\s*", value):
+        try:
+            number = int(value)
+        except ValueError:   # more digits than Python converts
+            pass
+    if number is None or number < 0:
+        raise _malformed(where, field, "is not a whole number of 0 or more")
+    return number
+
+
+def _team(match, side, where, needed=False):
+    """shortName, or else name, of one side. None if it has neither (a tie not drawn yet), which is
+    an error where the side is needed: a match that was played has two teams."""
+    team, found = _part(match, side, where), None
+    for key in ("name", "shortName"):   # shortName last, so it wins
+        name = team.get(key)
+        if name is None or name == "":
+            continue
+        if not isinstance(name, str) or not name.strip():
+            raise _malformed(where, f"{side}.{key}", "is not a name")
+        found = name
+    if needed and found is None:
+        raise _malformed(where, side, "has no name")
+    return found
+
+
+def _moment(value, where, field):
+    """A date and time as the API writes it, such as 2026-01-05T15:00:00Z -> datetime in local time."""
+    if isinstance(value, str):
+        try:
+            return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone()
+        except (ValueError, OverflowError, OSError):   # its text would repeat the value
+            pass
+    raise _malformed(where, field, "is not a date and time")
+
+
+def _goals(value, where, field):
+    """The goals of one side in a score -> int. Text is refused, "2" as well: the API documents
+    that a score is an integer and not a string."""
+    if value is None:
+        raise _malformed(where, field, "is missing")
+    if isinstance(value, str):
+        raise _malformed(where, field, "is text and not a number")
+    return _count(value, where, field)
+
+
+def _full_time(match, where):
+    """(home, away) goals at full time. None for a match without a result: its status says that it is
+    not finished, or it was awarded without a score. A finished match without both scores is an error,
+    and so is an unknown status: left out quietly, the match would be missing from the data."""
+    status = match.get("status")
+    if status in ("SCHEDULED", "TIMED", "IN_PLAY", "PAUSED", "EXTRA_TIME", "PENALTY_SHOOTOUT",
+                  "SUSPENDED", "POSTPONED", "CANCELLED"):
+        return None
+    if status not in ("FINISHED", "AWARDED"):
+        raise _malformed(where, "status", "is not one that the API documents")
+    score = _part(_part(match, "score", where), "score.fullTime", where)
+    home, away = score.get("home"), score.get("away")
+    if status == "AWARDED" and home is None and away is None:
+        return None
+    return _goals(home, where, "score.fullTime.home"), _goals(away, where, "score.fullTime.away")
+
 def days_ahead():
     """--days N on the command line, else DAYS_AHEAD."""
-    if "--days" in sys.argv[1:-1]:
-        return int(sys.argv[sys.argv.index("--days") + 1])
-    return DAYS_AHEAD
+    return OPTIONS.get("days", DAYS_AHEAD)
 
 def fetch_fixtures(competition, days):
     """Scheduled matches from today through `days` days ahead -> [(home, away,
@@ -167,13 +306,16 @@ def fetch_fixtures(competition, days):
     except Exception as e:
         print(f"  [{competition} fixtures] API error: {e}")
         return []
+    label = f"{competition} fixtures"
     out = []
-    for m in data.get("matches", []):
-        home = m["homeTeam"].get("shortName") or m["homeTeam"].get("name")
-        away = m["awayTeam"].get("shortName") or m["awayTeam"].get("name")
-        if m.get("status") not in ("SCHEDULED", "TIMED") or not home or not away:
+    for i, m in enumerate(_matches(data, label), 1):
+        if m.get("status") not in ("SCHEDULED", "TIMED"):
             continue
-        ko = datetime.fromisoformat(m["utcDate"].replace("Z", "+00:00")).astimezone()
+        where = f"{label}, match {i}"
+        home, away = _team(m, "homeTeam", where), _team(m, "awayTeam", where)
+        if not home or not away:
+            continue
+        ko = _moment(m.get("utcDate"), where, "utcDate")
         out.append((home, away, ko.strftime("%a %d %b %H:%M")))
     print(f"  [{competition}] {len(out)} scheduled fixtures in the next {days} days.")
     return out
@@ -188,15 +330,16 @@ def fetch_season(competition, season, limit=500):
     except Exception as e:
         print(f"  [{competition} {season}] API error: {e}")
         return []
+    label = f"{competition} {season}"
     matches = []
-    for m in data.get("matches", []):
-        ft = (m.get("score") or {}).get("fullTime") or {}
-        hg, ag = ft.get("home"), ft.get("away")
-        if hg is None or ag is None:
+    for i, m in enumerate(_matches(data, label), 1):
+        where = f"{label}, match {i}"
+        goals = _full_time(m, where)
+        if goals is None:
             continue
-        home = m["homeTeam"].get("shortName") or m["homeTeam"].get("name")
-        away = m["awayTeam"].get("shortName") or m["awayTeam"].get("name")
-        matches.append((home, away, int(hg), int(ag), m.get("utcDate", "")))
+        _moment(m.get("utcDate"), where, "utcDate")   # only checked: the text itself is kept
+        matches.append((_team(m, "homeTeam", where, needed=True), _team(m, "awayTeam", where, needed=True),
+                        *goals, m["utcDate"]))
     print(f"  [{competition} {season}-{season + 1}] Fetched {len(matches)} finished matches.")
     return matches
 
@@ -385,43 +528,53 @@ def print_prediction(home, away, lh, la, league=None, kickoff=None, rho=RHO,
 # not a replacement for real corner data.
 # The API-Football code below is not connected to a normal run. main() calls
 # fetch_corner_matches() without a league or season, so it returns [] and sends
-# no request, whether or not APISPORTS_KEY is set. The key is still read and
-# checked when the script loads, so a malformed value stops the script.
+# no request, whether or not APISPORTS_KEY is set. The key is read only
+# when that function is called with both.
 # Corner settings: rough values whose exact origin is not documented.
 CORNER_BASE       = 5.0   # corners per team, so roughly 10 in an even game
 CORNER_PROXY_BETA = 0.6   # damping when deriving corner ratings from goal ratings
 CORNER_DATA = [
     # ("Arsenal", "Chelsea", 8, 4, "2026-03-01"),   # (home, away, hc, ac, date)
 ]
-CORNER_API_KEY = _load_api_key("APISPORTS_KEY", required=False)
+CORNER_API_KEY = None   # read by fetch_corner_matches() when it needs it, which a normal run never does
 
 def fetch_corner_matches(league_id=None, season=None, limit=380):
     """API-Football adapter -> [(home, away, hc, ac, date), ...].
     Pulls finished fixtures, then each fixture's statistics, and reads the
     'Corner Kicks' stat. One stats call per fixture, so it burns request quota
-    quickly. Cache the results. Field names vary by plan, so check yours."""
-    if not CORNER_API_KEY or league_id is None or season is None:
+    quickly. Not used by main(), which passes no league or season, and never
+    tested here on a real answer: a key alone does not give corner data."""
+    global CORNER_API_KEY
+    if league_id is None or season is None:
+        return []
+    if CORNER_API_KEY is None:
+        CORNER_API_KEY = _load_api_key("APISPORTS_KEY", required=False)
+    if not CORNER_API_KEY:
         return []
     base = "https://v3.football.api-sports.io"
     hdr  = {"x-apisports-key": CORNER_API_KEY}
     def _get(path):
         req = urllib.request.Request(base + path, headers=hdr)
-        with _open(req) as r:
-            return json.loads(r.read())
+        return _open(req)
+    label = f"league {league_id}, {season} corners"
     out = []
     fx = _get(f"/fixtures?league={league_id}&season={season}&status=FT")
-    for f in fx.get("response", [])[:limit]:
-        fid = f["fixture"]["id"]
-        hn, an = f["teams"]["home"]["name"], f["teams"]["away"]["name"]
-        dt = f["fixture"]["date"]
+    for i, f in enumerate(_matches(fx, label, "response")[:limit], 1):
+        where = f"{label}, match {i}"
+        fixture, teams = _part(f, "fixture", where), _part(f, "teams", where)
+        fid = _count(fixture.get("id"), where, "fixture.id")
+        hn, an = _team(teams, "home", where, needed=True), _team(teams, "away", where, needed=True)
+        dt = fixture.get("date")
+        _moment(dt, where, "fixture.date")   # only checked: the text itself is kept
         hc = ac = None
-        for side in _get(f"/fixtures/statistics?fixture={fid}").get("response", []):
-            nm = side["team"]["name"]
-            for s in side.get("statistics", []):
+        for side in _matches(_get(f"/fixtures/statistics?fixture={fid}"), where, "response"):
+            nm = _team(side, "team", where)
+            for s in [] if side.get("statistics") is None else _matches(side, where, "statistics"):
                 if s.get("type") == "Corner Kicks":
-                    v = s.get("value") or 0
-                    if   nm == hn: hc = int(v)
-                    elif nm == an: ac = int(v)
+                    v = s.get("value")
+                    v = 0 if v is None else _count(v, where, "Corner Kicks")
+                    if   nm == hn: hc = v
+                    elif nm == an: ac = v
         if hc is not None and ac is not None:
             out.append((hn, an, hc, ac, dt))
     return out
@@ -557,6 +710,12 @@ def main():
     for home, away, ko in fixtures:
         lhc, lac = clam(home, away)
         print_corner_prediction(home, away, lhc, lac, league=LEAGUE, kickoff=ko)
+
+
+# Options are read when this file is run. The test is also true for a program that sets sys.argv to
+# this script and imports it. Any other importer has arguments of its own, which are left alone.
+if sys.argv and os.path.basename(sys.argv[0]) == os.path.basename(__file__):
+    OPTIONS.update(read_options(sys.argv[1:], {"--days": _days}))
 
 if __name__ == "__main__":
     main()
