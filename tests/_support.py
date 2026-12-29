@@ -60,12 +60,14 @@ def source(name):
 
 
 def load(name, key=FAKE):
-    """A fresh copy of the script, as if imported on TODAY with this key in the environment."""
+    """A fresh copy of the script, as if imported on TODAY with this key in the environment. key="": it has read none yet."""
     mod = types.ModuleType(name)
     mod.__file__ = os.path.join(tempfile.gettempdir(), "no-such-folder", "nested", name + ".py")
     with environment(FOOTBALL_DATA_KEY=key), mock.patch("datetime.date", FixedDate), \
             mock.patch("datetime.datetime", FixedDateTime):
         exec(compile(source(name), name + ".py", "exec"), mod.__dict__)
+        if key and getattr(mod, "API_KEY", "") is None:      # read at the first request; here at once, while it is set
+            mod.API_KEY = mod._load_api_key()
     return mod
 
 
@@ -89,7 +91,7 @@ def captured():
 
 @contextlib.contextmanager
 def empty_folder():
-    """Work in a temporary folder: the league scripts write a CSV where they are run."""
+    """Work in a temporary folder: with --export-csv, the league scripts write a file where they are run."""
     before = os.getcwd()
     with tempfile.TemporaryDirectory() as d:
         os.chdir(d)

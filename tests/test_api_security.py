@@ -15,6 +15,8 @@ from tests import _support as s
 MARK = "Q7Q7Q7"                             # part of every made-up key: must never be shown
 REDIRECTS = (301, 302, 303, 307, 308)
 SPORTS = "https://v3.football.api-sports.io"
+# These read the key at the first request. cl_corners_model reads it when it is loaded, and has the older _open and api_get.
+LATE_KEY = ("pl_model", "liga_portugal_model", "regular_prediction_model")
 MALFORMED = {"line break inside": "ab\n" + s.FAKE, "Windows line break inside": s.FAKE + "\r\nab",
              "space inside": s.FAKE + " x", "tab inside": "x\t" + s.FAKE, "accent": s.FAKE + "\u00e9",
              "non-Latin character": s.FAKE + "\u20ac", "null": s.FAKE + "\0x", "one quote only": '"' + s.FAKE,
@@ -211,6 +213,26 @@ class Redirects(PerScript):
 
 
 class Requests(PerScript):
+    def test_the_first_request_reads_and_checks_the_key(self):
+        """Importing needs no key. It is read once, and one that is malformed is never sent or shown."""
+        for name, what, key in ((name, *entry) for name in LATE_KEY for entry in {"good": s.FAKE, **MALFORMED}.items()):
+            with self.subTest(script=name, key=what), s.Server(lambda path, n: (200, {}, b"{}")) as api, s.captured() as out:
+                mod = s.load(name, key="")
+                self.assertIsNone(mod.API_KEY)
+                mod.BASE_URL = api.url
+                with s.environment(FOOTBALL_DATA_KEY=key.replace("\0", "\x01")):
+                    if what == "good":
+                        mod.api_get("/x")
+                    else:
+                        with self.assertRaises(SystemExit) as e:
+                            mod.api_get("/x")
+                        self.assertHidden(everything(e.exception))
+                with s.environment(FOOTBALL_DATA_KEY="another1"):
+                    if what == "good":
+                        mod.api_get("/x")
+                self.assertEqual([h.get("X-Auth-Token") == s.FAKE for _, h in api.seen], [True] * 2 if what == "good" else [])
+            self.assertHidden(out.getvalue())
+
     @per_script
     def test_normal_answer(self, name):
         mod = s.load(name)
@@ -255,14 +277,14 @@ class Requests(PerScript):
 class Copies(unittest.TestCase):
     def test_the_four_scripts_share_the_same_key_and_request_code(self):
         """Each script stands alone, so the code is repeated: a fix to one must reach all."""
-        names = {"_clean_key", "_load_api_key", "_NoRedirect", "_open", "api_get"}
-        copies = []
-        for script in s.SCRIPTS:
-            found = {n.name: ast.dump(n) for n in ast.parse(s.source(script)).body if getattr(n, "name", None) in names}
-            self.assertEqual(set(found), names, script)
-            copies.append(found)
-        for other in copies[1:]:
-            self.assertTrue(other == copies[0])
+        for names, scripts in (({"_clean_key", "_load_api_key", "_NoRedirect"}, s.SCRIPTS), ({"_open", "api_get"}, LATE_KEY)):
+            copies = []
+            for script in scripts:
+                found = {n.name: ast.dump(n) for n in ast.parse(s.source(script)).body if getattr(n, "name", None) in names}
+                self.assertEqual(set(found), names, script)
+                copies.append(found)
+            for other in copies[1:]:
+                self.assertTrue(other == copies[0])
 
     def test_no_script_bypasses_it(self):
         for script in s.SCRIPTS:
