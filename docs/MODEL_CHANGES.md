@@ -5,7 +5,8 @@ This file records what changed in the four scripts and why.
 **About the evidence.** The figures here come from football-data.org results, fetched by the scripts
 themselves. The home-advantage figures in section 1 are in-sample. The Champions League figures are
 walk-forward: each week was predicted from earlier matches only, and versions were compared on paired
-per-match log loss, where negative means better and *t* is the paired t-statistic.
+per-match log loss, where negative means better and *t* is the paired t-statistic. None of them shows
+where the values of the Champions League newcomer prior come from (section 6).
 
 The league changes were tested on third-party files. Permission to redistribute figures derived from
 those files has not been established, so none are given here. The measured league priors can be
@@ -23,7 +24,7 @@ made by this public validation.**
 | CL/ELC fixture names resolved, with warnings | `cl_corners_model.py` | 3 of 8 CL names silently got neutral ratings |
 | Last season plus the current one fitted | all four | CL 1X2 −0.044 (t −6.3); leagues: see section 4 |
 | Fixtures fetched from the API | all four | n/a |
-| Measured, fading priors for new sides | `pl_model.py`, `liga_portugal_model.py`, `cl_corners_model.py` | CL 1X2 −0.022 (t −2.4); league values recalculable, see section 6 |
+| Fading priors for new sides | `pl_model.py`, `liga_portugal_model.py`, `cl_corners_model.py` | league values measured and recalculable; origin of the CL values not verified, see section 6 |
 | Longer CL history for returning clubs | `cl_corners_model.py` | partly validated, see section 7 |
 | Club backtest against bookmaker odds | `club_backtest.py` | works on files you supply, see section 9 |
 | Seasons from today's date, rate-limit retry | all four | see section 10 |
@@ -97,17 +98,16 @@ days. Use `--days N` to change the window, for example `--days 14` to reach the 
 over an international break. Team names come from the API, so they resolve exactly. Listing games in
 `FIXTURES` (`CL_FIXTURES` / `ELC_FIXTURES` in `cl_corners_model.py`) predicts those instead.
 
-## 6. Measured, fading priors for new sides
+## 6. Fading priors for new sides
 
 The old promoted-side prior (0.80 attack / 1.20 defence) was a judgment call. It also applied only
 before a side's first match, after which the fit shrank the side toward league average like
 everyone else, so promoted sides were treated as average from game two.
 
-The new values are first-season goals scored and conceded per game relative to the league average
-(defence above 1 means it concedes more). The first four rows cover 2019-20 to 2025-26 and can be
+The new league values are first-season goals scored and conceded per game relative to the league
+average (defence above 1 means it concedes more). They cover 2019-20 to 2025-26 and can be
 recalculated from openfootball results with `tools/recalculate_priors.py`
-([PARAMETER_PROVENANCE.md](PARAMETER_PROVENANCE.md)). The Champions League row was measured on
-football-data.org results:
+([PARAMETER_PROVENANCE.md](PARAMETER_PROVENANCE.md)):
 
 | New side | Sides | Attack | Defence |
 |---|---|---|---|
@@ -115,7 +115,10 @@ football-data.org results:
 | Promoted to Liga Portugal | 19 | 0.78 | 1.08 |
 | Relegated to the Championship | 21 | 1.18 | 0.79 |
 | Promoted to the Championship | 21 | 0.88 | 1.10 |
-| CL newcomer from outside the big five leagues | 16 | 0.63 | 1.24 |
+
+The Champions League prior, for newcomers from outside the big five leagues, is not in this table. The
+origin of its values has not been independently verified, and no test result is given for them here
+([PARAMETER_PROVENANCE.md](PARAMETER_PROVENANCE.md)).
 
 A new side starts at its prior and is shrunk toward a target that fades from the prior to 1.0 as it
 plays, worth `PRIOR_GAMES` = 5 games of its own results. The exact number is a choice, not a
@@ -123,26 +126,24 @@ measurement. Promoted sides are teams in this season's data but not last season'
 extra API call. Relegated Championship sides are those in last season's Premier League
 (one API call). For the CL, each club's country comes from the API's CL team list. Newcomers from
 England, Spain, Germany, Italy or France stay average, because a prior for them was not reliably
-better. AS Monaco counts as France.
+better. That says nothing about the values used for the other newcomers. AS Monaco counts as France.
 
 Ratings stay normalised to a geometric mean of 1. Rescaling to the priors' mean was tried and
 dropped: these priors aren't reciprocal, and it shifted every match's goal level by about 1%.
-
-Champions League evidence, with the prior re-measured with each test season left out: 1X2 −0.022
-(t −2.4) over all 378 matches of 2024-25 and 2025-26.
 
 The half-time fits use the same priors. That part has not been tested separately.
 
 ## 7. CL history window
 
-A CL newcomer is a side with no CL match in the fitted window. With one previous season, clubs that
-qualify most years but missed a season, such as Porto, Feyenoord and Shakhtar, got the weak
-newcomer prior. Real Betis v Porto was 80/13/7.
+A CL newcomer is a side with no CL match in the previous seasons that are fitted. With one previous
+season, clubs that qualify most years but missed a season, such as Porto, Feyenoord and Shakhtar, got
+the weak newcomer prior. Real Betis v Porto was 80/13/7.
 
 `CL_HISTORY = 3` previous seasons are now fitted (2023-24 to 2025-26 for 2026-27), with time-decay,
 so those clubs are rated from their own CL results. Betis v Porto is now 61/18/21.
 
-This is only partly validated. Two previous seasons against one, walk-forward on 2025-26 (189
+This window is only partly validated, and the test below is of the window, not of the newcomer
+prior's values. Two previous seasons against one, walk-forward on 2025-26 (189
 matches), gave 1X2 −0.012 (t −1.2) overall and −0.054 (t −2.0) in the first four weeks: consistent,
 but not significant overall. The third season can't be tested, because the free tier serves the CL
 only from 2023-24, so no test season has three seasons of history before it. In practice it only
@@ -155,15 +156,15 @@ comes out at 40/20/40, which is probably too kind to Bratislava.
 
 ## 8. API usage
 
-The free tier allows 10 requests a minute. `cl_corners_model.py` makes 9 a run, or 10 with
+The free tier allows 10 requests a minute. `cl_corners_model.py` makes 9 a run, or 10 to 12 with
 `--days 10` or more: four CL seasons, the CL team list, two Championship seasons, last season's
 Premier League, and fixtures. Corners reuse the match lists already fetched. Fixtures for both
 competitions come from one cross-competition request per 10 days, because that endpoint rejects
 longer ranges. Its `dateTo` is exclusive.
 
-If the limit is hit, the script waits for the counter to reset and retries once. Before, the error
-was caught and the script silently fitted without that season. The other scripts make 3 or 4
-requests a run and retry the same way (section 10).
+If the limit is hit, the script normally waits for the counter to reset and retries once. `SETUP.md`
+gives the exact rule. Before, the script reported the error and went on without that data. The other
+scripts make 3 or 4 requests a run and retry the same way (section 10).
 
 ## 9. Club backtest
 
@@ -192,8 +193,9 @@ promoted prior. The hand-kept `PROMOTED` lists now only matter for hand-typed fi
 `liga_portugal_model.py`'s word matcher had no promoted guard at all, so this closes a real gap
 there.
 
-The league scripts and the standard model used to catch every API error and carry on without that
-season's data. All four now wait for the rate limit to reset and retry once.
+The league scripts and the standard model used to treat the rate limit like any other API error, and
+did not try again. All four now normally wait for the reset and retry once (section 8). `SETUP.md`
+says what each script does after other API errors.
 
 `regular_prediction_model.py` fetched matches with no season parameter, so it fitted the current
 season only, had no prior for new sides, and needed hand-typed fixture names to match exactly. It

@@ -137,7 +137,7 @@ other site.
 | `FOOTBALL_DATA_KEY is not set` | No key was found, or only the placeholder. The script stops. |
 | `FOOTBALL_DATA_KEY is set, but it is not a valid key` | There is a space, line break, stray quote or comment in it. The script stops, even if another place has a good key. |
 | `.env could not be read` | The file is not UTF-8. Save it again as UTF-8. The script stops. |
-| `API error: HTTP Error 4xx` | The key has the right form, but the provider refused the request. The key may be wrong, or your plan may not cover that competition or season. |
+| `API error: HTTP Error 4xx` | The key has the right form, but the provider refused the request. The key may be wrong, or your plan may not cover that competition or season. HTTP 429 is the [rate limit](#if-a-request-fails-or-an-answer-is-unusable) instead. |
 
 Spaces around the key and matching quotes are removed for you. The messages never
 show the key itself.
@@ -253,7 +253,9 @@ It should report 380 finished matches fetched for a completed Premier League
 season. It writes no file. If you want the match record as a CSV for your own use,
 add `--export-csv NAME_matches.csv` with a name of your choice. Every row names the
 source, and an existing file is never replaced. Naming the source is not permission
-to share the data.
+to share the data. `liga_portugal_model.py` has the same option.
+`regular_prediction_model.py` and `cl_corners_model.py` have no CSV export and write
+no file.
 
 It then prints the final table, rebuilt from the matches it just fetched. For
 2025-26 that means Arsenal top on 85 points, with West Ham, Burnley and Wolves
@@ -285,12 +287,52 @@ data for the previous season, which is expected. Anything else showing as not
 found is a spelling problem in the fixture list, and worth fixing, because that
 club will silently fall back to the promoted-side prior.
 
-If a request fails, the scripts say so rather than crash. The two league scripts
-stop if they cannot fetch last season. Otherwise the scripts carry on with
-whatever they have, or with neutral ratings. That output is not meaningful, so do
-not read predictions from a run that reported an API error. The usual cause is the rate limit of 10
-requests a minute. The scripts wait for the limit to reset and retry once, so
-an error here usually means the API is down or the key is wrong.
+### If a request fails or an answer is unusable
+
+**A request fails.** There is no connection, it times out, or the API answers with an
+error or with something that is not JSON. The script says so, in most cases with the
+words `API error`, and does not crash. What follows depends on the script:
+
+- `pl_model.py` and `liga_portugal_model.py` stop if they cannot fetch last season.
+  Without the current season they go on with last season alone.
+- `regular_prediction_model.py` goes on with the season it has, or with neutral ratings
+  if it has fewer than 10 matches.
+- `cl_corners_model.py` goes on with the seasons it has, or with neutral ratings for a
+  competition with fewer than 10 matches. Without the list of Champions League teams it
+  rates all Champions League newcomers as average.
+- Without the upcoming fixtures there is nothing to predict, unless you listed games
+  yourself.
+
+Output after a failed request is not meaningful, so do not read predictions from a run
+that reported an API error.
+
+**The rate limit is reached (HTTP 429).** The script waits for the number of seconds
+that the API names, plus one, and tries once more. If the API names no reset time, it
+waits 61 seconds. If the second try fails, that is a failed request like any other. If
+the reset time is not a whole number from 0 to 9,999, the script does not wait or try
+again, and reports an API error at once.
+
+**An answer arrives but cannot be right.** The run stops with a Python error that says
+`unusable answer from the API`. It names the request and the field, and never shows the
+value. All four scripts do this on purpose, because a wrong value could otherwise end up
+in the predictions. In the matches and fields that a script uses, these stop it:
+
+- malformed data, such as a date that cannot be read;
+- a score sent as text, such as `"2"`;
+- a finished match without a valid full-time score;
+- in the season results, a match status that is missing or that the provider does not
+  document;
+- in `cl_corners_model.py`, a malformed list of Champions League teams, for example with a
+  club that has no name. A club without a country does not stop the run: the script prints
+  a warning, and rates the club as average if it is a newcomer.
+
+Unfinished matches in the season results are left out. The provider lists the status
+`AWARDED` without describing it: such a match counts if it has a full score, is left out
+if it has none, and stops the run if it has half of one.
+
+The upcoming fixtures are handled separately. Only matches marked `SCHEDULED` or `TIMED`
+are used. Any other match is left out, even if its status is unknown, and so is one whose
+teams are not known yet.
 
 ## Corner data
 
@@ -416,11 +458,10 @@ anything calculated from them. Then run:
 python club_backtest.py
 ```
 
-It makes no API calls, but it imports the model scripts, so `FOOTBALL_DATA_KEY`
-still has to be set. It takes a few minutes and writes its report to
-`outputs/club_backtest_results.md`, which is also gitignored. If files are
-missing it lists them. If a file differs from the copy the script was developed
-on, it prints a warning and carries on.
+It makes no API calls and needs no API key. It takes a few minutes and writes
+its report to `outputs/club_backtest_results.md`, which is also gitignored. If
+files are missing it lists them. If a file differs from the copy the script was
+developed on, it prints a warning and carries on.
 
 ## Recalculating the priors (optional)
 

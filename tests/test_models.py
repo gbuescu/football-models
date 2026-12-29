@@ -59,6 +59,24 @@ def fake_api(endpoint, params=None):
     return {"matches": season_matches(endpoint.split("/")[2], params["season"])}
 
 
+def with_matches_to_leave_out(endpoint, params=None):
+    """The same answers with other matches among them, which have no result yet or are no fixture."""
+    answer = fake_api(endpoint, params)
+    if "matches" not in answer:
+        return answer
+    if "dateFrom" in (params or {}):
+        others = [{**m, "status": status} for m, status in zip(answer["matches"], ("POSTPONED", "IN_PLAY", "FINISHED", "a new one") * 9)]
+        others += [{**m, **{side: {"id": None, "name": None, "shortName": None}}} for m in answer["matches"][:2] for side in ("homeTeam", "awayTeam")]
+    else:
+        others = [{**m, "status": status, "score": {"fullTime": {"home": 9, "away": 0}, "halfTime": {"home": 9, "away": None}}} for m, status in
+                  zip(answer["matches"], ("SCHEDULED", "TIMED", "IN_PLAY", "PAUSED", "EXTRA_TIME", "PENALTY_SHOOTOUT", "SUSPENDED", "POSTPONED", "CANCELLED"))]
+        others += [{**m, "status": "AWARDED", "score": {"fullTime": {"home": None, "away": None}}} for m in answer["matches"][-2:]]
+    mixed = list(answer["matches"])
+    for i, other in enumerate(others):
+        mixed.insert(5 * i, other)
+    return {"matches": mixed}
+
+
 def numbers(value):
     """Every number in a result, in a fixed order."""
     if isinstance(value, dict):
@@ -68,10 +86,10 @@ def numbers(value):
     return [round(float(value), 10)] if isinstance(value, (int, float)) else []
 
 
-def predict(name):
+def predict(name, api=fake_api):
     """-> (one row per printed prediction, printed text)."""
     mod, rows = s.load(name), []
-    mod.api_get, mod.time = fake_api, type("Clock", (), {"sleep": staticmethod(lambda seconds: None)})
+    mod.api_get, mod.time = api, type("Clock", (), {"sleep": staticmethod(lambda seconds: None)})
 
     def record(kind):
         show = getattr(mod, kind)
@@ -97,12 +115,18 @@ def predict(name):
 
 class Predictions(unittest.TestCase):
     def test_same_as_saved(self):
+        self.compare(fake_api)
+
+    def test_same_as_saved_with_unfinished_matches_among_the_answers(self):
+        self.compare(with_matches_to_leave_out)
+
+    def compare(self, api):
         with open(EXPECTED, encoding="utf-8") as f:
             expected = json.load(f)
         self.assertEqual(set(expected), set(s.SCRIPTS))
         for name in s.SCRIPTS:
             with self.subTest(script=name):
-                rows, _ = predict(name)
+                rows, _ = predict(name, api)
                 strip = lambda rs: [(r["kind"], r["home"], r["away"], len(r["inputs"]), len(r.get("markets", []))) for r in rs]
                 self.assertEqual(strip(rows), strip(expected[name]))
                 self.assertGreaterEqual(len(rows), 18)

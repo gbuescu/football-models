@@ -106,7 +106,7 @@ class Attribution(unittest.TestCase):
 
     def test_shown_once_when_run_as_a_program_that_gets_no_data(self):
         for name in s.SCRIPTS:
-            with self.subTest(script=name), s.Server(lambda path, n: (200, {}, b'{"matches": []}')) as api:
+            with self.subTest(script=name), s.Server(lambda path, n: (200, {}, b'{"matches": [], "teams": []}')) as api:
                 source = s.source(name)
                 self.assertEqual(source.count(API), 1)
                 program = types.ModuleType("__main__")

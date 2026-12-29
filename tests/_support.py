@@ -66,7 +66,7 @@ def load(name, key=FAKE):
     with environment(FOOTBALL_DATA_KEY=key), mock.patch("datetime.date", FixedDate), \
             mock.patch("datetime.datetime", FixedDateTime):
         exec(compile(source(name), name + ".py", "exec"), mod.__dict__)
-        if key and getattr(mod, "API_KEY", "") is None:      # read at the first request; here at once, while it is set
+        if key and hasattr(mod, "API_KEY"):      # read at the first request; here at once, while it is set
             mod.API_KEY = mod._load_api_key()
     return mod
 
@@ -108,7 +108,8 @@ def arguments(*args):
 
 
 class Server:
-    """A local web server. `answer(path, n)` -> (status, headers, body) for the n-th request."""
+    """A local web server. `answer(path, n)` -> (status, headers, body) for the n-th request.
+    The status is a code, or a code with a reason of the server's own: (500, "Oops")."""
 
     def __init__(self, answer):
         self.seen = seen = []               # (path, headers) of every request
@@ -117,7 +118,7 @@ class Server:
             def do_GET(self):
                 seen.append((self.path, dict(self.headers)))
                 status, headers, body = answer(self.path, len(seen))
-                self.send_response(status)
+                self.send_response(*(status if isinstance(status, tuple) else (status,)))
                 for k, v in headers.items():
                     self.send_header(k, v)
                 self.send_header("Content-Length", str(len(body)))

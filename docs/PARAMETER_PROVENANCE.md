@@ -2,6 +2,8 @@
 
 The models give clubs that are new to a division a starting rating, or prior. This file records
 where eight of those values come from, how to recalculate them, and what is not known about the data.
+It also names [four Champions League values](#champions-league-values-of-unverified-origin) whose
+origin has not been verified.
 
 ```bash
 python tools/recalculate_priors.py
@@ -78,6 +80,17 @@ how they were first chosen, which was not recorded.
 - **A prior, not a forecast.** The values describe an average past newcomer, not a particular club.
 - **Whole seasons.** They average over a full first season, while the models use them mostly in its
   first weeks.
-- **Not covered here:** the Champions League newcomer prior, which was measured on football-data.org
-  results ([MODEL_CHANGES.md](MODEL_CHANGES.md), section 6), and `PRIOR_GAMES` = 5, whose exact value
-  is a choice rather than a measurement.
+- **Not recalculated:** the four Champions League values below, and `PRIOR_GAMES` = 5, whose exact
+  value is a choice rather than a measurement.
+
+## Champions League values of unverified origin
+
+Four values in `cl_corners_model.py` are unresolved legacy values that were already in the public script:
+
+| Values | In use | Used for |
+|---|---|---|
+| `CL_NEWCOMER_ATT`, `CL_NEWCOMER_DEF` | 0.63, 1.24 | Attack and defence prior of a Champions League newcomer from outside the big five leagues |
+| `CL_PRIOR_HOME`, `CL_PRIOR_AWAY` | 1.90, 1.44 | Average home and away goals, only when there are fewer than 10 Champions League matches to fit |
+
+Their origin is unresolved: it has not been independently verified. That they are in the script says
+nothing about where they come from. `tools/recalculate_priors.py` does not cover them.
