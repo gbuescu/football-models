@@ -79,8 +79,8 @@ registers for their own football-data.org key and sets it as `FOOTBALL_DATA_KEY`
 Never pass a key on with the project. `SETUP.md` has the instructions. The key loading and request code
 (`_clean_key`, `_load_api_key`, `_open`, `api_get`) is repeated in all four
 scripts on purpose, because each one stands alone, and the tests fail if the
-copies differ. For now `cl_corners_model.py` still has the older `_open` and `api_get`,
-and it reads its key when it is loaded. The loader checks the environment, then `.env` next to the script,
+copies differ. Each script reads its key at the first request, so importing one needs
+no key. The loader checks the environment, then `.env` next to the script,
 then `.env` one folder up. `.env` stays on the local machine and is gitignored, and
 `.env.example` holds placeholders only. No key belongs in source code or in a
 repository, private or public: a private repository is a choice about who sees the
@@ -171,10 +171,11 @@ start from `PROMOTED_ATT` / `PROMOTED_DEF`, measured on past promoted sides
 target they are shrunk toward fades from the prior to league average, worth
 `PRIOR_GAMES` = 5 games. Before a promoted club's first match its predictions
 print `PRIOR-BASED`, and the model is echoing the assumption back. The
-Championship has its own relegated and promoted priors, and the Champions
-League one for newcomers from outside the big five leagues. All of them are
-measured, not judgment calls. The league ones can be recalculated from
-openfootball results with `tools/recalculate_priors.py`
+Championship has its own relegated and promoted priors. All of these league
+priors are measured, not judgment calls, and can be recalculated from
+openfootball results with `tools/recalculate_priors.py`. The Champions League
+has a prior for newcomers from outside the big five leagues. The origin of its
+values has not been independently verified, so do not call them measured
 (`docs/PARAMETER_PROVENANCE.md`).
 
 **Name resolution is defensive on purpose.** Naive token matching silently

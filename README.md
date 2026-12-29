@@ -72,10 +72,10 @@ words.
 A variant for the Champions League and the Championship, aimed at goals and
 corners in a simpler output format. Both competitions are fitted on previous
 seasons plus the current one (three previous CL seasons, one previous
-Championship season), with time-decay and shrinkage. Measured priors cover new
-sides: relegated and promoted clubs in the Championship, and CL newcomers from
-outside the big five leagues. It has no half-time layer, and prints a small
-correct score grid the league scripts do not.
+Championship season), with time-decay and shrinkage. Priors cover new sides:
+measured ones for relegated and promoted clubs in the Championship, and one of
+unverified origin for CL newcomers from outside the big five leagues. It has no
+half-time layer, and prints a small correct score grid the league scripts do not.
 
 ### `club_backtest.py`
 
@@ -122,8 +122,10 @@ the wider range on corner totals.
 
 Clubs new this season start from a prior that fades as they build up their own
 record. In the standard model it is one generic weak-side rating for any league.
-In the league scripts it is measured on past sides promoted to that league, and
-`cl_corners_model.py` has measured priors of its own.
+In the league scripts it is measured on past sides promoted to that league.
+`cl_corners_model.py` has priors of its own: the Championship ones are measured,
+and the origin of the Champions League one has not been independently verified
+(`docs/PARAMETER_PROVENANCE.md`).
 
 Reliability improves once a season is under way and there is enough of a match
 record to fit. Early-season predictions are weak, and matchday one is the worst
@@ -217,10 +219,10 @@ python cl_corners_model.py
 ```
 
 Each script predicts every scheduled match in the next 7 days, fetched from
-the API. Add `--days 14` for a longer window, for example to reach the next
-Champions League matchday over an international break. To predict specific
-games instead, list them in `FIXTURES` near the top of the file (`CL_FIXTURES`
-and `ELC_FIXTURES` in `cl_corners_model.py`).
+the API. Add `--days 14` for a longer window (30 days at most), for example to
+reach the next Champions League matchday over an international break. To predict
+specific games instead, list them in `FIXTURES` near the top of the file
+(`CL_FIXTURES` and `ELC_FIXTURES` in `cl_corners_model.py`).
 
 Seasons are keyed by their starting year, so 2025 means the 2025-26 season.
 The scripts work them out from today's date: from June, the next season counts
@@ -232,9 +234,10 @@ season is always passed to the API explicitly. Leaving it out asks for the
 current season, which in August has no finished matches, and every team would
 quietly be rated as average.
 
-The free tier allows 10 requests a minute. `cl_corners_model.py` makes 9 or 10
-a run and the others 3 or 4. If a script hits the limit, it waits for it to
-reset and retries, so back-to-back runs are slower but complete.
+The free tier allows 10 requests a minute. `cl_corners_model.py` makes 9 a run,
+or 10 to 12 with `--days 10` or more, and the others 3 or 4. If a script hits the
+limit, it normally waits for the reset and retries once, so back-to-back runs are
+slower. `SETUP.md` says what happens if that fails.
 
 `SETUP.md` covers the same ground with a smoke test, and is the one to follow
 on a fresh clone.
@@ -289,8 +292,9 @@ are not tested there. `SETUP.md` explains what the scan covers and what it canno
 - **Football-Data.co.uk**, a different provider with a similar name: none of its
   files, and no results of the withdrawn league backtest, are in the current version.
 
-No match data comes with this repository. The scripts save what they fetch only
-on your computer.
+No match data comes with this repository, and a normal run saves none. Only
+`pl_model.py` and `liga_portugal_model.py` can save the completed season's matches,
+as a CSV file on your computer, if you ask for it with `--export-csv`.
 
 ### Third-party APIs
 

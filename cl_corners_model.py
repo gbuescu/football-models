@@ -26,6 +26,7 @@ Corners: fit_team_ratings below is used for corner counts only. Without corner d
 corner ratings are derived from the goal ratings.
 """
 
+import argparse
 import math
 import os
 import re
@@ -37,6 +38,7 @@ import json
 import sys
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
+from http.client import responses
 
 
 def _clean_key(var, value):
@@ -85,7 +87,7 @@ def _load_api_key(var="FOOTBALL_DATA_KEY", required=True):
     )
 
 
-API_KEY  = _load_api_key()
+API_KEY  = None   # read at the first request (api_get), so importing this file needs no key
 BASE_URL = "https://api.football-data.org/v4"
 
 TIMEOUT = 30   # seconds to wait for the API before giving up
@@ -99,35 +101,53 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def _open(req, _opener=urllib.request.build_opener(_NoRedirect)):
-    """urlopen for requests that carry an API key."""
+    """Send a request that carries an API key -> the answer, read as JSON.
+    A server can repeat the key in its reason, headers or body, so an error keeps only the
+    status code or the kind of error, in our own words, and never the original error."""
     try:
-        return _opener.open(req, timeout=TIMEOUT)
+        with _opener.open(req, timeout=TIMEOUT) as resp:
+            return json.loads(resp.read())
     except urllib.error.HTTPError as e:
-        if not 300 <= e.code < 400:
-            raise
         e.close()
-        raise RuntimeError(f"the API answered with a redirect (HTTP {e.code}); it was not followed, "
-                           "so the key went nowhere else") from None
+        if 300 <= e.code < 400:
+            error = RuntimeError(f"the API answered with a redirect (HTTP {e.code}); it was not followed, "
+                                 "so the key went nowhere else")
+        else:
+            reset = e.headers.get("X-RequestCounter-Reset")
+            if reset is not None:   # keep a plain number of seconds; "" stands for anything else
+                reset = str(reset).strip()
+                reset = reset if re.fullmatch("[0-9]{1,4}", reset) else ""
+            error = urllib.error.HTTPError("", e.code, responses.get(e.code, "unknown status"),
+                                           {"X-RequestCounter-Reset": reset}, None)
+    except Exception as e:
+        cause = e.reason if isinstance(getattr(e, "reason", None), Exception) else e
+        error = (TimeoutError("the request timed out") if isinstance(cause, TimeoutError) else
+                 RuntimeError(f"no usable answer from the API ({type(cause).__name__})"))
+    raise error   # only here: raised above, it would carry the original error along
 
 
 def api_get(endpoint, params=None):
+    global API_KEY
+    if API_KEY is None:
+        API_KEY = _load_api_key()
     url = f"{BASE_URL}{endpoint}"
     if params:
         url += "?" + "&".join(f"{k}={v}" for k, v in params.items())
     req = urllib.request.Request(url, headers={"X-Auth-Token": API_KEY})
     try:
-        with _open(req) as resp:
-            return json.loads(resp.read())
+        return _open(req)
     except urllib.error.HTTPError as e:
         if e.code != 429:
             raise
-        # Over the free tier's 10 requests a minute (a run makes 9-10): wait for the
-        # counter to reset and retry once, rather than silently fitting without a season.
+        if e.headers.get("X-RequestCounter-Reset") == "":
+            raise RuntimeError("the API's rate limit was reached (HTTP 429) and its reset time is not usable; "
+                               "not retried") from None
+        # Over the free tier's 10 requests a minute: wait for the counter to reset and
+        # retry once, rather than silently fitting without a season.
         wait = int(e.headers.get("X-RequestCounter-Reset") or 60) + 1
         print(f"  [rate limit] waiting {wait}s...")
         time.sleep(wait)
-        with _open(req) as resp:
-            return json.loads(resp.read())
+        return _open(req)
 
 
 def current_season(today=None):
@@ -173,58 +193,209 @@ PRIOR_GAMES = 5   # a newcomer's prior fades as it plays, worth about this many 
 # time-decayed like the Championship. Several previous seasons rather than one let
 # clubs that qualify regularly but missed a season or two (Porto, Feyenoord, Shakhtar)
 # keep a rating from their own CL results instead of a newcomer prior. A newcomer is a
-# side with no CL match in that window. Newcomers from outside the big five leagues
-# start with a weak prior that fades like the ELC ones: first-season attack 0.63 /
-# defence 1.24 vs the CL average, 16 such sides (new against the season before) over
-# 2024-25 and 2025-26 and stable across both. Newcomers from the big five stay
-# average: a prior for them was not reliably better (docs/MODEL_CHANGES.md). Each team's
-# country comes from the CL team list.
+# side with no CL match in the previous CL_HISTORY seasons. Newcomers from outside the big
+# five leagues start with a weak prior that fades like the ELC ones: attack 0.63 / defence 1.24.
+# These are legacy values that were already in the public script. Their origin has not
+# been independently verified, and that they are here says nothing about where they come
+# from. Newcomers from the big five stay average: a prior for them was not reliably better
+# (docs/MODEL_CHANGES.md). Each team's country comes from the CL team list.
 CL_SEASON = current_season()   # season in progress (starting year), from today's date
 CL_HISTORY = 3       # previous CL seasons fitted (the free tier serves 2023-24 onward)
 CL_BIG5 = {"England", "Spain", "Germany", "Italy", "France"}
 CL_LEAGUE_COUNTRY = {"Monaco": "France"}     # AS Monaco plays in Ligue 1
 CL_NEWCOMER_ATT, CL_NEWCOMER_DEF = 0.63, 1.24
-# Fallback home/away averages if no CL data can be fetched: the API's 2023-24 to
-# 2025-26 seasons (503 matches). With several seasons of data they are not otherwise used.
+# Fallback home/away averages, used only when there are fewer than 10 CL matches to fit:
+# legacy values as well, whose origin has not been independently verified either.
 CL_PRIOR_HOME, CL_PRIOR_AWAY = 1.90, 1.44
+
+
+OPTIONS  = {}   # what the command line asked for (options block at the end of this file)
+MAX_DAYS = 30   # the longest fixture window that --days accepts
+
+
+def read_options(args, checks):
+    """The command line -> only what was given, e.g. {"days": 14}. checks: {option: the function
+    that checks its value}. Anything unknown, repeated or unusable ends the run with a usage message."""
+    parser = argparse.ArgumentParser(allow_abbrev=False)
+    for option, check in checks.items():
+        parser.add_argument(option, type=check, action="append", help=check.__doc__)
+    given = {name: values for name, values in vars(parser.parse_args(args)).items() if values}
+    for name, values in given.items():
+        if len(values) > 1:
+            parser.error(f"argument --{name.replace('_', '-')}: given more than once")
+    return {name: values[0] for name, values in given.items()}
+
+
+def _days(text):
+    """how many days ahead to look for fixtures, 1 to 30"""
+    if re.fullmatch("[0-9]{1,2}", text) and 1 <= int(text) <= MAX_DAYS:
+        return int(text)
+    raise argparse.ArgumentTypeError(f"needs a whole number from 1 to {MAX_DAYS}")
+
+
+def _malformed(where, field, problem):
+    """The error for an answer that arrived but cannot be right. It names our own request and the
+    field, and never the value: a server could have put anything there, the API key included."""
+    return RuntimeError(f"unusable answer from the API ({where}): {field} {problem} (value not shown)")
+
+
+def _matches(data, where, key="matches"):
+    """The list of matches in an answer; every entry is an object."""
+    if not isinstance(data, dict):
+        raise _malformed(where, "the answer", "is not an object")
+    found = data.get(key)
+    if not isinstance(found, list):
+        raise _malformed(where, key, "is missing or not a list")
+    for i, entry in enumerate(found, 1):
+        if not isinstance(entry, dict):
+            raise _malformed(where, f"{key} entry {i}", "is not an object")
+    return found
+
+
+def _part(whole, field, where):
+    """The object at the end of a field path such as score.fullTime; {} if it is missing or null."""
+    part = whole.get(field.split(".")[-1])
+    if part is None:
+        return {}
+    if not isinstance(part, dict):
+        raise _malformed(where, field, "is not an object")
+    return part
+
+
+def _count(value, where, field):
+    """A whole number, 0 or more -> int. 2.0 and "2" count as 2, as they always have."""
+    number = None
+    if type(value) is int or type(value) is float and value.is_integer():   # True, nan and inf are neither
+        number = int(value)
+    elif isinstance(value, str) and re.fullmatch(r"\s*[0-9]+\s*", value):
+        try:
+            number = int(value)
+        except ValueError:   # more digits than Python converts
+            pass
+    if number is None or number < 0:
+        raise _malformed(where, field, "is not a whole number of 0 or more")
+    return number
+
+
+def _team(match, side, where, needed=False):
+    """shortName, or else name, of one side. None if it has neither (a tie not drawn yet), which is
+    an error where the side is needed: a match that was played has two teams."""
+    team, found = _part(match, side, where), None
+    for key in ("name", "shortName"):   # shortName last, so it wins
+        name = team.get(key)
+        if name is None or name == "":
+            continue
+        if not isinstance(name, str) or not name.strip():
+            raise _malformed(where, f"{side}.{key}", "is not a name")
+        found = name
+    if needed and found is None:
+        raise _malformed(where, side, "has no name")
+    return found
+
+
+def _moment(value, where, field):
+    """A date and time as the API writes it, such as 2026-01-05T15:00:00Z -> datetime in local time."""
+    if isinstance(value, str):
+        try:
+            return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone()
+        except (ValueError, OverflowError, OSError):   # its text would repeat the value
+            pass
+    raise _malformed(where, field, "is not a date and time")
+
+
+def _goals(value, where, field):
+    """The goals of one side in a score -> int. Text is refused, "2" as well: the API documents
+    that a score is an integer and not a string."""
+    if value is None:
+        raise _malformed(where, field, "is missing")
+    if isinstance(value, str):
+        raise _malformed(where, field, "is text and not a number")
+    return _count(value, where, field)
+
+
+def _full_time(match, where):
+    """(home, away) goals at full time. None for a match without a result: its status says that it is
+    not finished, or it was awarded without a score. A finished match without both scores is an error,
+    and so is an unknown status: left out quietly, the match would be missing from the data."""
+    status = match.get("status")
+    if status in ("SCHEDULED", "TIMED", "IN_PLAY", "PAUSED", "EXTRA_TIME", "PENALTY_SHOOTOUT",
+                  "SUSPENDED", "POSTPONED", "CANCELLED"):
+        return None
+    if status not in ("FINISHED", "AWARDED"):
+        raise _malformed(where, "status", "is not one that the API documents")
+    score = _part(_part(match, "score", where), "score.fullTime", where)
+    home, away = score.get("home"), score.get("away")
+    if status == "AWARDED" and home is None and away is None:
+        return None
+    return _goals(home, where, "score.fullTime.home"), _goals(away, where, "score.fullTime.away")
+
+
+def _countries(data, where):
+    """A competition's team list -> {club: country}, clubs named as in the matches. The API may send
+    null for a country: such a club stays in the list, with None and a warning."""
+    countries = {}
+    for i, club in enumerate(_matches(data, where, "teams"), 1):
+        club_where = f"{where}, club {i}"
+        country = _part(club, "area", club_where).get("name")
+        if country is None:
+            print(f"  [warn] {club_where} has no country -> rated average if it is a newcomer.")
+        elif not isinstance(country, str) or not country.strip():
+            raise _malformed(club_where, "area.name", "is not a name")
+        countries[_team({"team": club}, "team", club_where, needed=True)] = country
+    return countries
 
 
 def days_ahead():
     """--days N on the command line, else DAYS_AHEAD."""
-    if "--days" in sys.argv[1:-1]:
-        return int(sys.argv[sys.argv.index("--days") + 1])
-    return DAYS_AHEAD
+    return OPTIONS.get("days", DAYS_AHEAD)
 
 
 def fetch_fixtures(competitions, days):
     """Scheduled matches from today through `days` days ahead -> {competition:
     [(home, away, kickoff, note), ...]}, kickoff in local time, note = stage and
     matchday. All competitions come in one request per 10 days (the cross-competition
-    endpoint's longest date range), which keeps a run within the free tier's 10
-    requests a minute. That endpoint's dateTo is exclusive, so chunks run [lo, hi)."""
+    endpoint's longest date range). A normal run makes 9 to 12 requests in all: from
+    --days 20 that is more than the free tier's 10 a minute (docs/MODEL_CHANGES.md,
+    section 8). That endpoint's dateTo is exclusive, so chunks run [lo, hi)."""
     start = datetime.now(timezone.utc).date()
     end = start + timedelta(days=days + 1)
     raw, lo = [], start
     while lo < end:
         hi = min(end, lo + timedelta(days=10))
+        label = f"fixtures {lo} to {hi}"
         try:
-            raw += api_get("/matches", {"competitions": ",".join(competitions),
+            data = api_get("/matches", {"competitions": ",".join(competitions),
                                         "dateFrom": lo.isoformat(),
-                                        "dateTo": hi.isoformat()}).get("matches", [])
+                                        "dateTo": hi.isoformat()})
         except Exception as e:
-            print(f"  [fixtures {lo} to {hi}] API error: {e}")
+            print(f"  [{label}] API error: {e}")
+            data = {"matches": []}
+        raw += [(f"{label}, match {i}", m) for i, m in enumerate(_matches(data, label), 1)]
         lo = hi
     out = {c: [] for c in competitions}
-    for m in sorted(raw, key=lambda m: (m["utcDate"], m["homeTeam"].get("name") or "")):
-        code = (m.get("competition") or {}).get("code")
-        home = m["homeTeam"].get("shortName") or m["homeTeam"].get("name")
-        away = m["awayTeam"].get("shortName") or m["awayTeam"].get("name")
-        if code not in out or m.get("status") not in ("SCHEDULED", "TIMED") or not home or not away:
+    found = []
+    for where, m in raw:
+        if m.get("status") not in ("SCHEDULED", "TIMED"):
+            continue
+        code = _part(m, "competition", where).get("code")
+        if not isinstance(code, str) or not code.strip():   # left out quietly, the match would be missing
+            raise _malformed(where, "competition.code", "is missing or not text")
+        if code not in out:
+            continue
+        home, away = _team(m, "homeTeam", where), _team(m, "awayTeam", where)
+        if not home or not away:
             continue   # knockout ties not yet drawn have no teams
-        ko = datetime.fromisoformat(m["utcDate"].replace("Z", "+00:00")).astimezone()
-        stage = (m.get("stage") or "").replace("_", " ").capitalize()
-        note = " ".join(x for x in (stage, f"MD{m['matchday']}" if m.get("matchday") else "") if x)
-        out[code].append((home, away, ko.strftime("%a %d %b %H:%M"), note or None))
+        ko = _moment(m.get("utcDate"), where, "utcDate")
+        stage, matchday = m.get("stage"), m.get("matchday")
+        if stage is not None and not isinstance(stage, str):
+            raise _malformed(where, "stage", "is not text")
+        stage = (stage or "").replace("_", " ").capitalize()
+        matchday = None if matchday is None else _count(matchday, where, "matchday")
+        note = " ".join(x for x in (stage, f"MD{matchday}" if matchday else "") if x)
+        found.append(((m["utcDate"], m["homeTeam"].get("name") or ""), code,
+                      (home, away, ko.strftime("%a %d %b %H:%M"), note or None)))
+    for _, code, fixture in sorted(found, key=lambda f: f[0]):
+        out[code].append(fixture)
     for c in competitions:
         print(f"  [{c}] {len(out[c])} scheduled fixtures in the next {days} days.")
     return out
@@ -241,14 +412,17 @@ def fetch_season(competition, season, limit=600):
     except Exception as e:
         print(f"  [{competition} {season}] API error: {e}")
         return []
-    _RAW_MATCHES[(competition, season)] = data.get("matches", [])
-    out = []
-    for m in data.get("matches", []):
-        hg, ag = m["score"]["fullTime"]["home"], m["score"]["fullTime"]["away"]
-        if hg is None or ag is None:
+    label = f"{competition} {season}"
+    raw, out = _matches(data, label), []
+    for i, m in enumerate(raw, 1):
+        where = f"{label}, match {i}"
+        goals = _full_time(m, where)
+        if goals is None:
             continue
-        out.append((m["homeTeam"]["shortName"], m["awayTeam"]["shortName"], int(hg), int(ag),
-                    m.get("utcDate", "")))
+        _moment(m.get("utcDate"), where, "utcDate")   # only checked: the text itself is kept
+        out.append((_team(m, "homeTeam", where, needed=True), _team(m, "awayTeam", where, needed=True),
+                    *goals, m["utcDate"]))
+    _RAW_MATCHES[(competition, season)] = raw
     out.sort(key=lambda x: x[4])
     print(f"  [{competition} {season}-{season+1}] Fetched {len(out)} finished matches.")
     return out
@@ -545,19 +719,20 @@ def fetch_corner_matches(competition, season=None, limit=380):
     and the goal-rating proxy. It was never tested on a real answer that contains
     statistics. For real counts, paste them into CORNER_DATA.
     Reuses the season's match list if fetch_season already has it."""
+    label = f"{competition} corners" if season is None else f"{competition} {season} corners"
     matches = _RAW_MATCHES.get((competition, season))
     if matches is None:
         params = {"status": "FINISHED", "limit": limit}
         if season is not None:
             params["season"] = season
         try:
-            matches = api_get(f"/competitions/{competition}/matches", params).get("matches", [])
+            data = api_get(f"/competitions/{competition}/matches", params)
         except Exception as e:
             print(f"  [{competition}] corner fetch error: {e}")
             return []
+        matches = _matches(data, label)
     out = []
-    for m in matches:
-        hn = m["homeTeam"]["shortName"]; an = m["awayTeam"]["shortName"]
+    for i, m in enumerate(matches, 1):
         stats = m.get("statistics")
         if not isinstance(stats, dict):
             continue
@@ -566,7 +741,10 @@ def fetch_corner_matches(competition, season=None, limit=380):
         hc = home_s.get("corners") if isinstance(home_s, dict) else None
         ac = away_s.get("corners") if isinstance(away_s, dict) else None
         if hc is not None and ac is not None:
-            out.append((hn, an, int(hc), int(ac)))
+            where = f"{label}, match {i}"
+            out.append((_team(m, "homeTeam", where, needed=True), _team(m, "awayTeam", where, needed=True),
+                        _count(hc, where, "statistics.homeTeam.corners"),
+                        _count(ac, where, "statistics.awayTeam.corners")))
     if out:
         print(f"  [{competition}] Fetched corners for {len(out)} matches.")
     else:
@@ -652,11 +830,11 @@ def main():
     cl_matches = cl_prev + fetch_season("CL", CL_SEASON)
     cl_prev_teams = {t for m in cl_prev for t in m[:2]}
     try:   # each club's country, to tell big-five newcomers from the rest
-        cl_country = {t["shortName"]: (t.get("area") or {}).get("name") for t in
-                      api_get("/competitions/CL/teams", {"season": CL_SEASON}).get("teams", [])}
+        cl_clubs = api_get("/competitions/CL/teams", {"season": CL_SEASON})
     except Exception as e:
         print(f"  [warn] CL team list unavailable ({e}) -> all CL newcomers rated average.")
-        cl_country = {}
+        cl_clubs = {"teams": []}
+    cl_country = _countries(cl_clubs, f"CL {CL_SEASON} clubs")   # after the try: a malformed list ends the run
     time.sleep(0.5)
 
     def cl_prior(team):
@@ -772,6 +950,12 @@ def main():
         for home, away, ko, note in elc_fixtures:
             lhc, lac = clam_elc(elc_names[home], elc_names[away])
             print_corner_prediction(home, away, lhc, lac, league="Championship", kickoff=ko, note=note)
+
+
+# Options are read when this file is run. The test is also true for a program that sets sys.argv to
+# this script and imports it. Any other importer has arguments of its own, which are left alone.
+if sys.argv and os.path.basename(sys.argv[0]) == os.path.basename(__file__):
+    OPTIONS.update(read_options(sys.argv[1:], {"--days": _days}))
 
 
 if __name__ == "__main__":

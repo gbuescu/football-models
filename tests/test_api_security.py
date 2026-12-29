@@ -2,9 +2,12 @@
 
 Every key here is made up. Requests go to servers on this computer only."""
 import ast
+import contextlib
 import functools
 import os
+import socket
 import tempfile
+import threading
 import time
 import unittest
 import urllib.request
@@ -15,8 +18,11 @@ from tests import _support as s
 MARK = "Q7Q7Q7"                             # part of every made-up key: must never be shown
 REDIRECTS = (301, 302, 303, 307, 308)
 SPORTS = "https://v3.football.api-sports.io"
-# These read the key at the first request. cl_corners_model reads it when it is loaded, and has the older _open and api_get.
-LATE_KEY = ("pl_model", "liga_portugal_model", "regular_prediction_model")
+# Each script stands alone, so this code is repeated in all four: a fix to one must reach all.
+SHARED = {"_clean_key", "_load_api_key", "current_season", "_NoRedirect", "_open", "api_get", "read_options", "_days", "days_ahead",
+          "_malformed", "_matches", "_part", "_count", "_team", "_moment", "_goals", "_full_time"}
+SHARED_VALUES = {"API_KEY", "BASE_URL", "TIMEOUT", "OPTIONS", "MAX_DAYS"}
+SERVER_TEXT = "server-text-" + MARK         # what a server answers: it could repeat the key, so it is never shown either
 MALFORMED = {"line break inside": "ab\n" + s.FAKE, "Windows line break inside": s.FAKE + "\r\nab",
              "space inside": s.FAKE + " x", "tab inside": "x\t" + s.FAKE, "accent": s.FAKE + "\u00e9",
              "non-Latin character": s.FAKE + "\u20ac", "null": s.FAKE + "\0x", "one quote only": '"' + s.FAKE,
@@ -27,7 +33,7 @@ def everything(error):
     """All the text an exception and its causes carry."""
     text = []
     while error is not None:
-        text += [str(error), repr(error), repr(error.args), repr(getattr(error, "object", ""))]
+        text += [str(error), repr(error), repr(error.args), repr(getattr(error, "object", "")), repr(vars(error))]
         error = error.__cause__ or (None if error.__suppress_context__ else error.__context__)
     return "\n".join(text)
 
@@ -40,6 +46,27 @@ def per_script(test):
             with self.subTest(script=name):
                 test(self, name)
     return run
+
+
+@contextlib.contextmanager
+def raw_server(sent):
+    """A server that answers every request with exactly these bytes."""
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+
+        def serve():
+            with contextlib.suppress(OSError):               # until the listener is closed
+                while True:
+                    with listener.accept()[0] as client:
+                        client.recv(65536)
+                        client.sendall(sent)
+        threading.Thread(target=serve, daemon=True).start()
+        try:
+            yield f"http://127.0.0.1:{listener.getsockname()[1]}"
+        finally:
+            with contextlib.suppress(OSError):               # wakes the thread up, where closing alone does not
+                listener.shutdown(socket.SHUT_RDWR)
 
 
 class PerScript(unittest.TestCase):
@@ -154,6 +181,35 @@ class Output(PerScript):
             self.assertHidden(out)
 
     @per_script
+    def test_nothing_that_the_server_wrote_is_shown(self, name):
+        text = SERVER_TEXT.encode()
+        for code, body, shown in ((400, text, "HTTP Error 400: Bad Request"), (403, b'{"message": "' + text + b'"}', "HTTP Error 403: Forbidden"),
+                                  (429, text, "HTTP Error 429"), (503, text, "HTTP Error 503"), (599, text, "HTTP Error 599: unknown status"),
+                                  (307, text, "redirect (HTTP 307)"), (200, text, "JSONDecodeError"), (200, b"\xff" + text, "no usable answer"),
+                                  (200, b'{"matches": ["' + text, "JSONDecodeError"), (200, b"", "JSONDecodeError")):
+            with self.subTest(code=code, body=body), mock.patch("time.sleep"):
+                out, _ = self.run_with(name, s.FAKE, lambda path, n: ((code, SERVER_TEXT), {"X-Note": SERVER_TEXT, "Location": "/" + SERVER_TEXT}, body))
+                self.assertIn("API error: ", out)
+                self.assertIn(shown, out)
+                self.assertHidden(out)
+
+    @per_script
+    def test_network_failures_are_reported_in_our_own_words(self, name):
+        text = SERVER_TEXT.encode()
+        for what, sent, shown in (("not HTTP", text + b"\r\n\r\n", "BadStatusLine"), ("closed at once", b"", "RemoteDisconnected"),
+                                  ("half an answer", b"HTTP/1.1 200 OK\r\nContent-Length: 999\r\n\r\n" + text, "IncompleteRead"),
+                                  ("no connection", b"", "OSError")):
+            with self.subTest(what), raw_server(sent) as address, s.captured() as out:
+                mod = s.load(name)
+                mod.BASE_URL = address if what != "no connection" else "https://" + MARK + ".invalid"
+                self.assertEqual(mod.fetch_season("PL", 2025), [])
+                with self.assertRaises(RuntimeError) as e:
+                    mod.api_get("/x")
+                self.assertIn(shown, str(e.exception))
+                self.assertIn(shown, out.getvalue())
+                self.assertHidden(everything(e.exception) + out.getvalue())
+
+    @per_script
     def test_key_is_not_in_the_address(self, name):
         _, seen = self.run_with(name, s.FAKE, lambda path, n: (200, {}, b'{"matches": []}'))
         self.assertHidden(seen[0][0])
@@ -213,10 +269,21 @@ class Redirects(PerScript):
 
 
 class Requests(PerScript):
-    def test_the_first_request_reads_and_checks_the_key(self):
-        """Importing needs no key. It is read once, and one that is malformed is never sent or shown."""
-        for name, what, key in ((name, *entry) for name in LATE_KEY for entry in {"good": s.FAKE, **MALFORMED}.items()):
-            with self.subTest(script=name, key=what), s.Server(lambda path, n: (200, {}, b"{}")) as api, s.captured() as out:
+    @per_script
+    def test_loading_needs_no_key_and_sends_nothing(self, name):
+        with mock.patch("urllib.request.OpenerDirector.open", side_effect=AssertionError("a request")) as sent, s.captured() as out:
+            mod = s.load(name, key="")
+            self.assertIsNone(mod.API_KEY)
+        self.assertEqual((sent.call_count, out.getvalue()), (0, ""))
+        with s.environment(), self.assertRaises(SystemExit) as e:
+            mod.api_get("/x")                                # and without one, the first request stops with the instructions
+        self.assertIn("FOOTBALL_DATA_KEY is not set", str(e.exception))
+
+    @per_script
+    def test_the_first_request_reads_and_checks_the_key(self, name):
+        """It is read once, and one that is malformed is never sent or shown."""
+        for what, key in {"good": s.FAKE, **MALFORMED}.items():
+            with self.subTest(key=what), s.Server(lambda path, n: (200, {}, b"{}")) as api, s.captured() as out:
                 mod = s.load(name, key="")
                 self.assertIsNone(mod.API_KEY)
                 mod.BASE_URL = api.url
@@ -262,6 +329,38 @@ class Requests(PerScript):
             self.assertHidden(out.getvalue())
 
     @per_script
+    def test_waits_as_long_as_the_server_says(self, name):
+        """A whole number of up to four digits is usable. Without the header, it waits a minute."""
+        mod = s.load(name)
+        for headers, wait in (({"X-RequestCounter-Reset": "0"}, 1), ({"X-RequestCounter-Reset": " 12 "}, 13),
+                              ({"X-RequestCounter-Reset": "9999"}, 10000), ({}, 61)):
+            with self.subTest(headers), s.Server(lambda path, n: (429, headers, b"{}") if n == 1 else (200, {}, b'{"ok": 1}')) as api, \
+                    mock.patch.object(mod.time, "sleep") as sleep, s.captured() as out:
+                mod.BASE_URL = api.url
+                self.assertEqual(mod.api_get("/x"), {"ok": 1})
+                sleep.assert_called_once_with(wait)
+                self.assertEqual(len(api.seen), 2)
+                self.assertIn(f"[rate limit] waiting {wait}s", out.getvalue())
+
+    @per_script
+    def test_an_unusable_reset_time_means_no_wait_and_no_retry(self, name):
+        mod = s.load(name)
+        for reset in ("", "soon", SERVER_TEXT, "-5", "+5", "1.5", "1e3", "5 6", "10000", "99999999999999999999", "\xb2"):
+            with self.subTest(reset=reset), s.Server(lambda path, n: (429, {"X-RequestCounter-Reset": reset}, b"{}")) as api, \
+                    mock.patch.object(mod.time, "sleep") as sleep, s.captured() as out:
+                mod.BASE_URL = api.url
+                with self.assertRaises(RuntimeError) as e:
+                    mod.api_get("/x")
+                self.assertIn("HTTP 429", str(e.exception))
+                self.assertIn("not retried", str(e.exception))
+                self.assertEqual(mod.fetch_season("PL", 2025), [])       # which reports it and carries on
+                self.assertEqual((sleep.call_count, len(api.seen)), (0, 2))
+                self.assertIn("API error: ", out.getvalue())
+                self.assertHidden(everything(e.exception) + out.getvalue())
+                if reset:
+                    self.assertNotIn(reset, out.getvalue())
+
+    @per_script
     def test_gives_up_on_a_silent_server(self, name):
         mod = s.load(name)
         self.assertEqual(getattr(mod, "TIMEOUT", None), 30)
@@ -275,16 +374,20 @@ class Requests(PerScript):
 
 
 class Copies(unittest.TestCase):
-    def test_the_four_scripts_share_the_same_key_and_request_code(self):
-        """Each script stands alone, so the code is repeated: a fix to one must reach all."""
-        for names, scripts in (({"_clean_key", "_load_api_key", "_NoRedirect"}, s.SCRIPTS), ({"_open", "api_get"}, LATE_KEY)):
-            copies = []
-            for script in scripts:
-                found = {n.name: ast.dump(n) for n in ast.parse(s.source(script)).body if getattr(n, "name", None) in names}
-                self.assertEqual(set(found), names, script)
-                copies.append(found)
-            for other in copies[1:]:
-                self.assertTrue(other == copies[0])
+    def test_the_four_scripts_share_the_same_code_for_keys_requests_options_and_checks(self):
+        copies = {}
+        for script in s.SCRIPTS:
+            found = {}
+            for node in ast.parse(s.source(script)).body:
+                names = [node.name] if hasattr(node, "name") else [t.id for t in getattr(node, "targets", ()) if isinstance(t, ast.Name)]
+                for name in SHARED.union(SHARED_VALUES).intersection(names):
+                    self.assertNotIn(name, found, f"{script} defines it twice")
+                    found[name] = ast.dump(node)
+            self.assertEqual(set(found), SHARED | SHARED_VALUES, script)
+            copies[script] = found
+        for script in s.SCRIPTS[1:]:
+            for name, code in copies[script].items():
+                self.assertTrue(code == copies[s.SCRIPTS[0]][name], f"{name} in {script} is not the same as in {s.SCRIPTS[0]}")
 
     def test_no_script_bypasses_it(self):
         for script in s.SCRIPTS:
